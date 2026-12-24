@@ -633,11 +633,29 @@ MODULES: tuple[Module, ...] = (
 				       "It sits outside the tax, which never changes, and posts to the Rounding transaction "
 				       "code. Off: the bill keeps every decimal, except that a three-decimal currency is still rounded to the fil. Closed invoices never change."),
 			)),
+			Section("guest_levies", "Levy by guest age",
+			        "Used when the levy is charged by guest age category, e.g. Kurtaxe. The bands and "
+			        "their amounts are in Guest levy tariff, further down this page.", (
+				S("room_levy_tax_rate", "Tax on the municipal levy", "number", 0, P, min=0, max=100, unit="%",
+				  hint="0 = no VAT, for a levy passed on to the municipality."),
+				S("unknown_child_category", "Charge a child of unknown age as", store=P,
+				  hint="Name of a category in the tariff. Such a stay is marked for the desk to check. "
+				       "Empty = the dearest category below the adults."),
+				S("beherbergungsabgabe_mode", "Cantonal levy", "select", "included_in_room_rate", P,
+				  options=("included_in_room_rate", "separate_line_item"),
+				  hint="included_in_room_rate: the hotel pays it out of the room price and Kamra counts "
+				       "what is due. separate_line_item: it is added to the guest's bill."),
+				S("cantonal_levy_label", "Cantonal levy name", store=P, hint="As printed on the bill."),
+				S("cantonal_levy_tax_rate", "Tax on the cantonal levy", "number", 3.8, P, min=0, max=100, unit="%",
+				  hint="Used when it is its own line. Ask your accountant which rate applies."),
+			)),
 			Section("fees", "Fees & levies", "", (
 				S("room_levy_label", "Levy name", store=P, hint="Municipality fee, city or tourism tax."),
 				S("room_levy_basis", "Levy is charged", "select", "Percent of room rate", P,
-				  options=("Percent of room rate", "Per person per night", "Per night"),
-				  hint="City tax in much of Europe is a fixed amount per person and night."),
+				  options=("Percent of room rate", "Per person per night", "Per night",
+				           "By guest age category"),
+				  hint="City tax in much of Europe is a fixed amount per person and night. "
+				       "By guest age category uses the age bands below."),
 				S("room_levy_percent", "Levy", "number", 0, P, min=0, max=100, unit="%",
 				  hint="Used when the levy is a percent."),
 				S("room_levy_amount", "Levy amount", "number", 0, P, min=0,
@@ -1208,7 +1226,9 @@ COPY_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 		"rates_include_tax", "room_levy_label", "room_levy_percent",
 		"room_levy_basis", "room_levy_amount", "room_levy_max_nights",
 		"room_levy_children_exempt", "room_levy_child_exempt_age",
-		"room_levy_taxable", "rates_include_levy", "levy_room_only")),
+		"room_levy_taxable", "rates_include_levy", "levy_room_only",
+		"room_levy_tax_rate", "unknown_child_category",
+		"beherbergungsabgabe_mode", "cantonal_levy_label", "cantonal_levy_tax_rate")),
 	("cancellation", "Cancellation & no-show", (
 		"free_cancel_days", "cancellation_fee", "no_show_charge", "no_show_timing",
 		"protect_late_arrivals", "waive_no_show_fee_for_ota",
@@ -1299,10 +1319,30 @@ def copy_property_settings(source: str, targets, fields=None, dry_run=1) -> dict
 		          if k not in skipped[t]}
 		diff = {k: {"old": _shown(doc.get(k)), "new": _shown(v)}
 		        for k, v in wanted.items() if _shown(doc.get(k)) != _shown(v)}
+		# a levy by guest age is nothing without its bands
+		bands = []
+		if "room_levy_basis" in keys and not other_currency:
+			from kamra.guest_levies import _ROW_FIELDS, _set_rows, by_age
+			bands = src.get("guest_age_categories") if by_age(src) else []
+			if bands and [[str(r.get(k) or "") for k in _ROW_FIELDS] for r in bands] != [
+					[str(r.get(k) or "") for k in _ROW_FIELDS]
+					for r in doc.get("guest_age_categories") or []]:
+				diff["guest_age_categories"] = {
+					"old": _("{0} categories").format(len(doc.get("guest_age_categories") or [])),
+					"new": _("{0} categories").format(len(bands))}
+		elif other_currency and src.room_levy_basis == "By guest age category":
+			# its amounts are another currency's, and the rest of its levy
+			# settings (0%, no tax) would switch the target's own levy off
+			for k in [k for k in diff if "levy" in k or "beherbergung" in k
+			          or k == "unknown_child_category"]:
+				del diff[k]
+				skipped[t].append(k)
 		out[t] = diff
 		if dry or not diff:
 			continue
-		doc.update({k: wanted[k] for k in diff})
+		if "guest_age_categories" in diff:
+			_set_rows(doc, bands)
+		doc.update({k: wanted[k] for k in diff if k in wanted})
 		doc.save()  # write permission checked again, validation and version history run
 		clear_cache(t)
 		from kamra.savings import log_action

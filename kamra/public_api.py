@@ -15,6 +15,7 @@ from frappe.rate_limiter import rate_limit
 from frappe.utils import cint, date_diff, flt
 
 from kamra.authz import act_as
+from kamra.guest_levies import party as levy_party
 from kamra.booking_slugs import resolve_public_slug, slugify
 from kamra.install import AGENT_EMAIL
 
@@ -588,6 +589,7 @@ def search_stay(property: str, check_in_date: str, check_out_date: str,
 					for mp in meal_plans:
 						pq = quote(property, rt, check_in_date, check_out_date,
 						           a, c, mp or None, voucher_code=p_voucher,
+						           levy_guests=levy_party(p_adults, p_children, p_ages),
 						           voucher_cap=p_cap, pets=p_pets)
 						plan = {"meal_plan": mp, "amount_after_tax": pq["amount_after_tax"],
 						        **_payment_split(prop, pq["amount_after_tax"],
@@ -595,7 +597,9 @@ def search_stay(property: str, check_in_date: str, check_out_date: str,
 						if voucher:
 							plan["list_amount"] = quote(
 								property, rt, check_in_date, check_out_date, a, c,
-								mp or None, pets=p_pets)["amount_after_tax"]
+								mp or None, pets=p_pets,
+								levy_guests=levy_party(p_adults, p_children, p_ages),
+							)["amount_after_tax"]
 						if not plans:
 							q = pq
 						plans.append(plan)
@@ -1553,7 +1557,9 @@ def _book_single_stay(property: str, room_type: str, check_in_date: str,
 	if not prop:
 		prop = _public_property(frappe.get_cached_doc("Property", property))
 	rtd = frappe.get_cached_doc("Room Type", room_type)
-	adults, children, infants = _party(rtd, adults, children, _child_ages(child_ages))
+	ages = _child_ages(child_ages)
+	levy_guests = levy_party(adults, children, ages)
+	adults, children, infants = _party(rtd, adults, children, ages)
 	above, beds = capacity_overflow(rtd, adults, children)
 	if above > beds:
 		frappe.throw(TOO_MANY_GUESTS)
@@ -1572,7 +1578,7 @@ def _book_single_stay(property: str, room_type: str, check_in_date: str,
 		property, room_type, check_in_date, check_out_date,
 		int(adults), int(children), meal_plan or None,
 		voucher_code=voucher_code or None, voucher_cap=voucher_cap,
-		pets=int(pets or 0),
+		pets=int(pets or 0), levy_guests=levy_guests,
 	)
 	stay_rules = q.get("stay_rules") or {}
 	advance_due, policy = _advance_terms(
@@ -1607,6 +1613,7 @@ def _book_single_stay(property: str, room_type: str, check_in_date: str,
 				# infants are on the booking but free and take no bed
 				children=children + infants,
 				stay_details={"infants": infants} if infants else None,
+				child_ages=ages,
 				over_capacity_guests=above,
 				over_capacity_reason=(
 					f"Booked online for {above} above capacity - the property "

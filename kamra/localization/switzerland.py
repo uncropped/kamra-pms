@@ -1,0 +1,194 @@
+"""Switzerland localization pack: MWST / TVA / IVA, UID, Kurtaxe.
+
+Three VAT rates apply since 2024-01-01 and one hotel bill usually carries
+several of them (MWSTG art. 25):
+
+  - 3.8% special rate: the overnight stay, with the breakfast that goes with
+    it even when it is charged as its own line
+  - 8.1% standard rate: restaurant, half board, bar, minibar, room service,
+    spa, parking and other services
+  - 2.6% reduced rate: takeaway food and soft drinks, newspapers and books
+  - no VAT: Kurtaxe and other levies passed through to a municipality, and
+    multi-purpose vouchers when they are sold
+
+Kurtaxe and the canton's lodging levy (Beherbergungsabgabe) are per person
+and by age. They are not written here as rules: every property keeps its own
+dated tariff (kamra.guest_levies), and LEVY_PRESETS only fills that in.
+
+Half board is billed at 8.1% on its whole price. An operator that splits the
+breakfast out sells it as the CP meal plan (3.8%) and dinner on its own.
+"""
+
+import re
+from decimal import ROUND_HALF_UP, Decimal
+
+import frappe
+from frappe import _
+
+ACCOMMODATION_VAT = Decimal("3.8")
+STANDARD_VAT = Decimal("8.1")
+REDUCED_VAT = Decimal("2.6")
+# seeds the property's room tax rate, the only rate left if this pack is ever
+# not loaded: that has to be the stay's
+DEFAULT_VAT = ACCOMMODATION_VAT
+
+DEFAULT_CURRENCY = "CHF"
+FX_CURRENCIES = ["EUR", "USD", "GBP"]
+DEFAULT_TIMEZONE = "Europe/Zurich"
+DEFAULT_NATIONALITY = "Swiss"
+HOME_COUNTRY_ISO3 = "CHE"
+PRIVACY_AUTHORITY = "the Federal Data Protection and Information Commissioner (FDPIC)"
+ID_TYPES = ["Passport", "Identity Card", "Residence Permit", "Driving License", "Other"]
+PAYMENT_MODES = ["Cash", "Card", "TWINT", "Bank Transfer"]
+CASH_DENOMINATIONS = (1000, 200, 100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05)
+ROOM_LEVY_LABEL = "Kurtaxe"
+NOTICE_LANGUAGES = ["de", "fr", "en"]
+INVOICE_TITLE = "Rechnung"
+# prices shown to consumers include VAT (Preisbekanntgabeverordnung)
+RATES_INCLUDE_TAX = True
+
+# The tax's name in the language the bill is read in
+_TAX_NAMES = {"de": "MWST", "fr": "TVA", "it": "IVA"}
+
+# Tariffs an operator can load into a property and then edit. A row counts
+# from `effective_from` until a later set of rows replaces it.
+LEVY_PRESETS = {
+	"adelboden-2026-12": {
+		"label": "Adelboden BE (from 01.12.2026)",
+		"city": "Adelboden",
+		"property": {
+			"room_levy_label": "Kurtaxe",
+			"cantonal_levy_label": "Beherbergungsabgabe Kanton Bern",
+			"beherbergungsabgabe_mode": "included_in_room_rate",
+			"cantonal_levy_tax_rate": 3.8,
+			"unknown_child_category": "child",
+		},
+		"effective_from": "2026-12-01",
+		"categories": (
+			("infant", 0, 2, 0, 0, ""),
+			("young_child", 3, 5, 0, 0, ""),
+			("child", 6, 11, 2.35, 0, "Kurtaxe Kinder (6–15)"),
+			("youth", 12, 15, 2.35, 0, "Kurtaxe Kinder (6–15)"),
+			("adult", 16, 120, 4.70, 1.00, "Kurtaxe Erwachsene"),
+		),
+	},
+}
+
+_UID = re.compile(r"CHE(\d{9})(MWST|TVA|IVA|VAT)?")
+_UID_WEIGHTS = (5, 4, 3, 2, 7, 6, 5, 4)
+
+_BREAKFAST = ("breakfast", "frühstück", "fruehstueck", "petit-déjeuner",
+              "petit déjeuner", "petit dejeuner", "colazione")
+_REDUCED = ("takeaway", "take-away", "take away", "newspaper", "zeitung",
+            "journal", "magazine", "zeitschrift")
+_LEVIES = ("kurtaxe", "taxe de séjour", "tourist tax", "city tax", "beherbergungsabgabe")
+# selling one is not taxed; a dinner paid with one is
+_VOUCHERS = ("voucher", "gutschein", "bon cadeau")
+_FOOD = ("food", "dinner", "lunch", "meal", "restaurant", "beverage", "snack",
+         "room service", "kitchen", "buffet", "minibar", "mini bar", "halbpension",
+         "half board", "abendessen", "mittagessen")
+_SERVICE_WORDS = ("massage", "spa", "wellness", "laundry", "parking", "treatment", "behandlung")
+# services with a known rate: one posted without any rate is not untaxed
+_SERVICES = ("Food & Beverage", "Minibar", "Laundry", "Spa", "Taxi", "Telephone",
+             "Meal Plan")
+
+
+def calculate_room_tax(property, room_type_doc, nightly_rate) -> Decimal:
+	"""The special rate on the stay, unless the room type names another."""
+	v = room_type_doc.get("tax_percent") if room_type_doc else None
+	return Decimal(str(v)) if v else ACCOMMODATION_VAT
+
+
+def fnb_tax_rate(property) -> float:
+	return float(STANDARD_VAT)
+
+
+def services_tax_rate(property) -> float:
+	return float(STANDARD_VAT)
+
+
+def meal_plan_tax_rate(property, code) -> float:
+	"""Bed and breakfast (CP) follows the stay it belongs to; a plan with
+	dinner or lunch is a restaurant supply."""
+	return float(ACCOMMODATION_VAT if code == "CP" else STANDARD_VAT)
+
+
+def _has(text: str, words) -> bool:
+	return any(re.search(rf"(?<!\w){re.escape(w)}", text) for w in words)
+
+
+def charge_tax_rate(property, charge_type, description, is_alcohol, provided,
+                    has_stay=False) -> float | None:
+	"""The rate of a charge posted at the desk, or None to leave it as given.
+	Breakfast is 3.8% only for a guest who sleeps here; a walk-in's is 8.1%."""
+	text = f"{charge_type or ''} {description or ''}".lower()
+	if is_alcohol:
+		return float(STANDARD_VAT)
+	if _has(text, _LEVIES):
+		return 0.0
+	if _has(text, _VOUCHERS) and charge_type not in _SERVICES \
+			and not _has(text, _FOOD + _BREAKFAST + _REDUCED + _SERVICE_WORDS):
+		return 0.0
+	if _has(text, _REDUCED):
+		return float(REDUCED_VAT)
+	if _has(text, _BREAKFAST) and "room service" not in text:
+		return float(ACCOMMODATION_VAT if has_stay else STANDARD_VAT)
+	if _has(text, _FOOD) or (charge_type in _SERVICES and not provided):
+		return float(STANDARD_VAT)
+	return None
+
+
+def tax_rate_options(property) -> list:
+	return [0, 2.6, 3.8, 8.1]
+
+
+def tax_label() -> str:
+	lang = (frappe.local.lang or "").split("-")[0].lower()
+	return _TAX_NAMES.get(lang, "MWST")
+
+
+def validate_tax_id(value: str) -> str:
+	"""A UID as the register writes it, `CHE-123.456.789 MWST`. Refused when
+	it is not one, its check digit (modulus 11) included."""
+	raw = re.sub(r"[\s.\-]", "", value or "").upper()
+	m = _UID.fullmatch(raw)
+	digits = m.group(1) if m else ""
+	check = (11 - sum(int(d) * w for d, w in zip(digits, _UID_WEIGHTS, strict=False)) % 11) % 11
+	if not m or check != int(digits[8]):
+		frappe.throw(_("{0} is not a valid Swiss UID. It looks like CHE-123.456.788 MWST.")
+		             .format(value))
+	return f"CHE-{digits[:3]}.{digits[3:6]}.{digits[6:]} {m.group(2) or 'MWST'}"
+
+
+def cash_rounded(amount) -> Decimal:
+	"""What is paid in cash for `amount`: to the nearest 0.05, the smallest
+	coin. Only for settling in cash - bill lines, card and bank payments keep
+	their centimes."""
+	step = Decimal("0.05")
+	steps = (Decimal(str(amount)) / step).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+	return (steps * step).quantize(Decimal("0.01"))
+
+
+def invoice_context(prop_doc) -> dict:
+	return {
+		"tax_label": tax_label(),
+		"tax_id_label": "UID / MWST-Nr.",
+		"service_code": None,
+		"sac": None,
+		"place_of_supply": prop_doc.get("city") or prop_doc.get("state"),
+		"split": [("mwst", Decimal("1"))],
+		"footer": "Kurtaxe is collected for the municipality and carries no MWST. / "
+		          "Die Kurtaxe wird für die Gemeinde erhoben und unterliegt nicht der MWST.",
+	}
+
+
+def locale(prop_doc) -> dict:
+	return {
+		# with its space: amounts read "CHF 250.00"
+		"currency_symbol": "CHF ",
+		"locale": "de-CH",
+		"currency": prop_doc.get("currency") or DEFAULT_CURRENCY,
+		"tax_label": tax_label(),
+		"tax_id_label": "UID / MWST-Nr.",
+		"tax_rates": tax_rate_options(prop_doc.get("name")),
+	}

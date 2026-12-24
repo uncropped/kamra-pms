@@ -1,0 +1,171 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-24 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "property",
+  "reservation",
+  "stay_date",
+  "category",
+  "guest_group",
+  "from_age",
+  "to_age",
+  "guests",
+  "ages_assumed",
+  "exempt",
+  "municipal_rate",
+  "municipal_amount",
+  "cantonal_rate",
+  "cantonal_amount",
+  "cantonal_mode",
+  "tariff"
+ ],
+ "fields": [
+  {
+   "fieldname": "property",
+   "fieldtype": "Link",
+   "label": "Property",
+   "options": "Property",
+   "reqd": 1,
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "reservation",
+   "fieldtype": "Link",
+   "label": "Reservation",
+   "options": "Reservation",
+   "reqd": 1,
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "stay_date",
+   "fieldtype": "Date",
+   "label": "Night",
+   "reqd": 1,
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "category",
+   "fieldtype": "Data",
+   "label": "Category",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "guest_group",
+   "fieldtype": "Data",
+   "label": "Declared As",
+   "description": "adult, child (pays something) or free, by the tariff of the night."
+  },
+  {
+   "fieldname": "from_age",
+   "fieldtype": "Int",
+   "label": "From Age"
+  },
+  {
+   "fieldname": "to_age",
+   "fieldtype": "Int",
+   "label": "To Age"
+  },
+  {
+   "fieldname": "guests",
+   "fieldtype": "Int",
+   "label": "Guests",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "ages_assumed",
+   "fieldtype": "Int",
+   "label": "Of These, Age Assumed",
+   "description": "Children charged at the fallback category because nobody gave their age."
+  },
+  {
+   "fieldname": "exempt",
+   "fieldtype": "Check",
+   "label": "Stay Exempt",
+   "default": "0"
+  },
+  {
+   "fieldname": "municipal_rate",
+   "fieldtype": "Currency",
+   "label": "Municipal Rate"
+  },
+  {
+   "fieldname": "municipal_amount",
+   "fieldtype": "Currency",
+   "label": "Municipal Levy"
+  },
+  {
+   "fieldname": "cantonal_rate",
+   "fieldtype": "Currency",
+   "label": "Cantonal Rate"
+  },
+  {
+   "fieldname": "cantonal_amount",
+   "fieldtype": "Currency",
+   "label": "Cantonal Levy"
+  },
+  {
+   "fieldname": "cantonal_mode",
+   "fieldtype": "Data",
+   "label": "Cantonal Levy Is"
+  },
+  {
+   "fieldname": "tariff",
+   "fieldtype": "Long Text",
+   "label": "Tariff of the Night",
+   "hidden": 1,
+   "no_copy": 1,
+   "description": "The bands and settings the night was charged under. A later correction of an age prices the night by these."
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-24 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Kamra",
+ "name": "Guest Levy Night",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "export": 1
+  },
+  {
+   "role": "Hotel Admin",
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "export": 1
+  },
+  {
+   "role": "Finance",
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "export": 1
+  },
+  {
+   "role": "Front Desk",
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

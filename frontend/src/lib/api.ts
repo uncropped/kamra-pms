@@ -572,6 +572,8 @@ export interface BookingOptions {
     /** the property charges a room levy (city tax) the desk can waive per stay */
     has_levy: 0 | 1
     room_levy_label: string
+    /** the levy goes by guest age (Kurtaxe): ask for the children's ages */
+    levy_by_age?: 0 | 1
     /** the property's standard times, HH:MM */
     checkin_time: string
     checkout_time: string
@@ -709,6 +711,7 @@ export interface QuoteParams {
   pets?: number
   /** 1 = this stay pays no room levy (city tax) */
   levy_exempt?: number
+  child_ages?: number[]
   /** nights the desk priced by hand; the rest are priced by Kamra */
   night_prices?: NightPrice[]
   /** Revenue Manager / Hotel Admin only: agreed nightly rate overriding card/package */

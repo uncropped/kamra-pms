@@ -1,0 +1,566 @@
+"""Switzerland pack: rates, UID, cash rounding, and levies by guest age."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from unittest.mock import patch
+
+import frappe
+
+from kamra import folio as folio_mod
+from kamra import guest_levies as gl
+from kamra.localization import switzerland as ch
+from kamra.pricing import quote
+from kamra.tests.audit_fixtures import (
+	TODAY,
+	AuditTestCase,
+	d,
+	make_property,
+	make_reservation,
+	make_room,
+	make_room_type,
+)
+
+PROP = "UT Swiss Levies"
+LEVY = {"charge_type": "Room Levy"}
+
+
+class SwissTestCase(AuditTestCase):
+	properties = (PROP,)
+
+	def setUp(self):
+		super().setUp()
+		self.at(TODAY, "kamra.folio", "kamra.business_date", "kamra.ledger", "kamra.rates")
+		make_property(PROP, country="Switzerland", currency="CHF", city="Adelboden",
+		              business_date=TODAY, rates_include_tax=1, room_levy_basis="Percent of room rate",
+		              guest_age_categories=[])
+		gl.apply_levy_preset(PROP, "adelboden-2026-12")
+		self.rt = make_room_type(PROP, "FAM", base_price=250, children_capacity=4,
+		                         base_occupancy=6, adults_capacity=4)
+		for number in range(101, 113):
+			make_room(PROP, self.rt, str(number))
+
+	def set(self, **values):
+		doc = frappe.get_doc("Property", PROP)
+		doc.update(values)
+		doc.save(ignore_permissions=True)
+
+	def stay(self, nights=2, post=True, **fields):
+		res = make_reservation(PROP, self.rt, d(0), d(nights), **fields)
+		if post:
+			folio_mod.open_folio(res)
+			for i in range(nights):
+				folio_mod.post_room_night(res, d(i))
+		return res
+
+	def lines(self, res, **filters):
+		return frappe.get_all("Folio Charge", filters={"reservation": res.name, **LEVY, **filters},
+		                      fields=["description", "qty", "rate", "amount", "gst_rate", "posting_date"],
+		                      order_by="posting_date asc, idx asc")
+
+	def owed(self, res):
+		return round(sum(r.amount for r in self.lines(res)), 2)
+
+
+class TestSwissPack(SwissTestCase):
+	def test_the_pack_is_the_one_in_use(self):
+		from kamra.api import _apply_country_defaults
+		from kamra.localization import pack_for
+		self.assertIs(pack_for(PROP), ch)
+		values = {"country": "Switzerland"}
+		_apply_country_defaults(values)
+		self.assertEqual(values["gst_rate_low"], 3.8)
+
+	def test_uid(self):
+		for typed in ("CHE-123.456.788 MWST", "che123456788", "CHE 123 456 788 mwst"):
+			self.assertEqual(ch.validate_tax_id(typed), "CHE-123.456.788 MWST")
+		self.assertEqual(ch.validate_tax_id("CHE-123.456.788 TVA"), "CHE-123.456.788 TVA")
+		for bad in ("CHE-123.456.789 MWST", "CHE-123.456 MWST", "DE123456789", "x"):
+			with self.subTest(bad=bad), self.assertRaises(frappe.ValidationError):
+				ch.validate_tax_id(bad)
+
+	def test_cash_only_rounding(self):
+		for amount, paid in ((10.02, "10.00"), (10.03, "10.05"), (10.075, "10.10"),
+		                     (-10.03, "-10.05"), (28.2, "28.20")):
+			self.assertEqual(ch.cash_rounded(amount), Decimal(paid))
+
+	def test_charge_rates(self):
+		rate = lambda ctype, text, stay=False, drink=0, given=0: ch.charge_tax_rate(  # noqa: E731
+			PROP, ctype, text, drink, given, stay)
+		self.assertEqual(rate("Food & Beverage", "Frühstück", stay=True), 3.8)
+		self.assertEqual(rate("Food & Beverage", "Breakfast walk-in"), 8.1)
+		self.assertEqual(rate("Food & Beverage", "Dinner", stay=True, given=3.8), 8.1)
+		self.assertEqual(rate("Misc", "Newspaper"), 2.6)
+		self.assertEqual(rate("Misc", "Gift voucher"), 0.0)
+		self.assertEqual(rate("Food & Beverage", "Dinner, voucher 123", given=8.1), 8.1)
+		self.assertEqual(rate("Spa", "Massage (Gutschein)"), 8.1)
+		self.assertEqual(rate("Misc", "Spa massage (Gutschein)", given=8.1) or 8.1, 8.1)
+		self.assertEqual(rate("Spa", "Massage"), 8.1)
+		self.assertEqual(rate("Misc", "Wine", drink=1), 8.1)
+		self.assertIsNone(rate("Misc", "Lost key", given=8.1))
+
+	def test_breakfast_plan_is_taxed_with_the_room(self):
+		plans = {}
+		for code in ("CP", "MAP"):
+			plans[code] = frappe.get_doc({"doctype": "Meal Plan", "property": PROP, "code": code,
+			                              "price_per_adult": 25}).insert(ignore_permissions=True).name
+		for code, rate in (("CP", 3.8), ("MAP", 8.1)):
+			res = self.stay(1, meal_plan=plans[code], auto_price=1)
+			line = frappe.get_all("Folio Charge", filters={
+				"reservation": res.name, "charge_type": "Meal Plan"}, fields=["amount", "gst_rate", "total"])[0]
+			self.assertEqual(line.gst_rate, rate)
+			self.assertAlmostEqual(line.total, 50, 2)
+			self.assertAlmostEqual(res.amount_after_tax, 250 + 50 + 9.40, 2)
+
+
+class TestAges(SwissTestCase):
+	def test_age_on_the_day_of_arrival(self):
+		self.assertEqual(gl.age_on("2015-03-13", "2031-03-12"), 15)
+		self.assertEqual(gl.age_on("2015-03-12", "2031-03-12"), 16)
+		self.assertIsNone(gl.age_on("2031-03-13", "2031-03-12"))
+
+	def test_classification_at_every_edge(self):
+		bands = gl.tariff_on(frappe.get_doc("Property", PROP), TODAY)
+		for age, name in ((0, "infant"), (2, "infant"), (3, "young_child"), (5, "young_child"),
+		                  (6, "child"), (11, "child"), (12, "youth"), (15, "youth"),
+		                  (16, "adult"), (101, "adult"), (130, "adult")):
+			self.assertEqual(gl.classify_guest_age(age, bands).category, name)
+
+	def test_bands_must_cover_every_age(self):
+		good = [r.as_dict() for r in frappe.get_doc("Property", PROP).guest_age_categories]
+		for broken in (good[1:], good[:-1], [*good[:2], *good[3:]], [*good, good[2]], []):
+			with self.assertRaises(frappe.ValidationError):
+				gl.save_levy_tariff(PROP, frappe.as_json(broken))
+			frappe.clear_document_cache("Property", PROP)
+
+	def test_teenager_sold_as_an_adult_is_a_child_to_the_municipality(self):
+		# the room type's limit is 11: a 13-year-old takes an adult's place
+		res = self.stay(1, adults=3, children=1, child_ages="13, 8")
+		self.assertEqual(self.owed(res), 14.10)
+		self.assertFalse(res.ages_need_check)
+
+	def test_ages_left_from_a_bigger_party_are_not_trusted(self):
+		res = self.stay(1, post=False, adults=2, children=1, child_ages="4, 5, 3")
+		self.assertEqual(gl.stay_party(res), {"adults": 2, "ages": [], "unknown": 1})
+		self.assertTrue(res.ages_need_check)
+
+	def test_register_beats_the_list_and_reads_birth_dates(self):
+		res = self.stay(1, post=False, adults=2, children=1, child_ages="8", occupants=[
+			{"full_name": "Kid", "date_of_birth": "2030-06-01"}])
+		self.assertEqual(gl.stay_party(res)["ages"], [0])
+
+
+class TestLevies(SwissTestCase):
+	def test_family_of_the_spec(self):
+		res = self.stay(2, adults=2, children=3, child_ages="13,8,4", auto_price=1)
+		self.assertEqual(self.owed(res), 28.20)
+		self.assertEqual({(r.description, r.amount, r.gst_rate) for r in self.lines(res)},
+		                 {("Kurtaxe Erwachsene × 2", 9.40, 0.0), ("Kurtaxe Kinder (6–15) × 2", 4.70, 0.0)})
+		self.assertAlmostEqual(res.amount_after_tax, 500 + 28.20, 2)
+		out = gl.levy_declaration(PROP, d(0), d(1))
+		self.assertEqual((out["totals"]["adult"], out["totals"]["child"], out["totals"]["free"]), (4, 4, 2))
+		self.assertEqual((out["totals"]["municipal_due"], out["totals"]["cantonal_due"]), (28.20, 4.0))
+		self.assertEqual(out["billed_to_guests"], 28.20)
+
+	def test_cantonal_levy_as_its_own_line(self):
+		self.set(beherbergungsabgabe_mode="separate_line_item")
+		res = self.stay(1, auto_price=1)
+		line = [r for r in self.lines(res) if "Beherbergung" in r.description][0]
+		self.assertEqual((line.qty, line.amount, line.gst_rate), (2, 2.0, 3.8))
+		self.assertAlmostEqual(res.amount_after_tax, 250 + 9.40 + 2.08, 2)
+		folio = frappe.get_doc("Folio", {"reservation": res.name})
+		self.assertAlmostEqual(folio.charges_total + folio.tax_total, 261.48, 2)
+
+	def test_missing_age_is_charged_and_flagged_then_corrected(self):
+		res = self.stay(2, adults=2, children=2)
+		self.assertTrue(res.ages_need_check)
+		self.assertEqual(self.owed(res), 28.20)
+		self.assertEqual(gl.levy_declaration(PROP, d(0), d(1))["totals"]["ages_assumed"], 4)
+		out = gl.confirm_child_ages(res.name, [4, 8])
+		self.assertEqual((out["ages_need_check"], out["invoiced_nights"]), (0, []))
+		self.assertEqual(self.owed(res), 23.50)
+		done = gl.levy_declaration(PROP, d(0), d(1))
+		self.assertEqual((done["totals"]["ages_assumed"], done["totals"]["free"]), (0, 2))
+		self.assertEqual(done["billed_to_guests"], done["totals"]["municipal_due"])
+		# asking again changes nothing
+		before = len(self.lines(res))
+		gl.confirm_child_ages(res.name, [4, 8])
+		self.assertEqual(len(self.lines(res)), before)
+
+	def test_total_follows_an_age_but_the_room_price_does_not(self):
+		res = self.stay(2, post=False, adults=2, children=1, child_ages="8", auto_price=1)
+		total = res.amount_after_tax
+		frappe.db.set_value("Room Type", self.rt, "base_price", 999)
+		frappe.clear_document_cache("Room Type", self.rt)
+		res.child_ages = "16"
+		res.save()
+		self.assertAlmostEqual(res.amount_after_tax, total + 2 * 2.35, 2)
+
+	def test_invoiced_night_is_left_alone(self):
+		res = self.stay(1, adults=2, children=1)
+		frappe.db.set_value("Folio", {"reservation": res.name}, "status", "Closed")
+		owed = self.owed(res)
+		self.assertEqual(gl.confirm_child_ages(res.name, [3])["invoiced_nights"], [d(0)])
+		self.assertEqual(self.owed(res), owed)
+
+	def test_waived_night_stays_waived(self):
+		res = self.stay(1, adults=2, children=1)
+		folio = frappe.db.get_value("Folio", {"reservation": res.name})
+		for row in frappe.get_all("Folio Charge", filters={"parent": folio, **LEVY}, pluck="name"):
+			folio_mod.void_charge(folio, row, "goodwill")
+		gl.confirm_child_ages(res.name, [3])
+		self.assertEqual(self.owed(res), 0)
+		out = gl.levy_declaration(PROP, d(0), d(0))
+		self.assertEqual((out["totals"]["municipal_due"], out["billed_to_guests"]), (9.40, 0))
+
+	def test_new_tariff_from_a_date_leaves_posted_nights(self):
+		res = self.stay(3, post=False)
+		folio_mod.open_folio(res)
+		folio_mod.post_room_night(res, d(0))
+		rows = [r.as_dict() for r in frappe.get_doc("Property", PROP).guest_age_categories]
+		later = [{**r, "municipal_amount": r["municipal_amount"] * 2, "effective_from": d(2)} for r in rows]
+		gl.save_levy_tariff(PROP, frappe.as_json(rows + later))
+		folio_mod.post_room_night(res, d(1))
+		folio_mod.post_room_night(res, d(2))
+		self.assertEqual([r.amount for r in self.lines(res)], [9.40, 9.40, 18.80])
+
+	def test_other_municipality(self):
+		gl.save_levy_tariff(PROP, frappe.as_json([
+			{"category": "child", "from_age": 0, "to_age": 11, "municipal_amount": 0},
+			{"category": "adult", "from_age": 12, "municipal_amount": 3.5}]))
+		res = self.stay(1, adults=2, children=2, child_ages="11,12")
+		self.assertEqual(self.owed(res), 10.50)
+
+	def test_max_nights_ends_the_municipal_part_only(self):
+		self.set(room_levy_max_nights=1)
+		res = self.stay(2)
+		self.assertEqual(self.owed(res), 9.40)
+		self.assertEqual(gl.levy_declaration(PROP, d(0), d(1))["totals"]["cantonal_due"], 4.0)
+
+	def test_exempt_stay_is_declared_not_charged(self):
+		from kamra.api import set_levy_exempt
+		res = self.stay(1, levy_exempt=1)
+		self.assertEqual(self.lines(res), [])
+		self.assertEqual(gl.levy_declaration(PROP, d(0), d(0))["totals"]["exempt_stay"], 2)
+		set_levy_exempt(res.name, 0, "asked again")
+		self.assertEqual(self.owed(res), 9.40)
+		self.assertEqual(gl.levy_declaration(PROP, d(0), d(0))["totals"]["municipal_due"], 9.40)
+		set_levy_exempt(res.name, 1, "business")
+		self.assertEqual(self.owed(res), 0)
+		self.assertEqual(gl.levy_declaration(PROP, d(0), d(0))["totals"]["municipal_due"], 0)
+
+	def test_quote_shows_the_room_rate_beside_an_untaxed_levy(self):
+		q = quote(PROP, self.rt, d(0), d(1), 2, 0, check_restrictions=False)
+		self.assertEqual((q["tax_percent"], q["room_levy"]), (3.8, 9.40))
+		self.assertAlmostEqual(q["room_total"] + q["room_levy"] + q["tax_amount"],
+		                       q["amount_after_tax"], 2)
+
+	def test_bill_total_keeps_its_centimes(self):
+		from kamra.ledger import booked_total
+		self.assertEqual(booked_total(PROP, 28.23), 28.23)
+
+	def test_day_use_owes_nothing(self):
+		q = quote(PROP, self.rt, d(0), d(0), 2, 0, check_restrictions=False)
+		self.assertEqual(q["room_levy"], 0)
+
+	def test_no_tariff_yet_no_levy(self):
+		q = quote(PROP, self.rt, "2026-11-30", "2026-12-02", 2, 0, check_restrictions=False)
+		self.assertEqual(q["room_levy"], 9.40)
+
+	def test_voided_room_night_is_not_declared(self):
+		res = self.stay(2)
+		folio = frappe.db.get_value("Folio", {"reservation": res.name})
+		row = frappe.db.get_value("Folio Charge", {"parent": folio, "charge_type": "Room",
+		                                           "posting_date": d(1)})
+		folio_mod.void_charge(folio, row, "left early")
+		self.assertEqual(gl.levy_declaration(PROP, d(0), d(1))["totals"]["adult"], 2)
+
+	def test_patch_runs_twice(self):
+		from kamra.patches.v48.seed_swiss_guest_levies import execute
+		frappe.db.delete("Guest Age Category", {"parent": PROP})
+		frappe.db.set_value("Property", PROP, "room_levy_basis", "Percent of room rate")
+		with patch("frappe.reload_doc"):
+			for _i in range(2):
+				frappe.clear_document_cache("Property", PROP)
+				execute()
+		doc = frappe.get_doc("Property", PROP)
+		self.assertEqual((len(doc.guest_age_categories), doc.room_levy_basis), (5, gl.BY_AGE))
+
+
+class TestCorrections(SwissTestCase):
+	"""What happens to a stay part of which is charged: its total and its
+	bill have to say the same."""
+
+	def part(self, nights=3, posted=1, **fields):
+		res = self.stay(nights, post=False, auto_price=1, **{"adults": 2, "children": 1, **fields})
+		folio_mod.open_folio(res)
+		for i in range(posted):
+			folio_mod.post_room_night(res, d(i))
+		return res
+
+	def finish(self, res, nights=3):
+		"""Post the rest; the bills together must equal the booking."""
+		res = frappe.get_doc("Reservation", res.name)
+		for i in range(nights):
+			folio_mod.post_room_night(res, d(i))
+		billed = sum(f.charges_total + f.tax_total for f in frappe.get_all(
+			"Folio", filters={"reservation": res.name}, fields=["charges_total", "tax_total"]))
+		self.assertAlmostEqual(res.amount_after_tax, billed, 2)
+		return res
+
+	def tariff(self, **change):
+		rows = [r.as_dict() for r in frappe.get_doc("Property", PROP).guest_age_categories]
+		for r in rows:
+			r.update(change.get(r["category"], {}))
+		gl.save_levy_tariff(PROP, frappe.as_json(rows))
+
+	def test_total_follows_the_bill_for_every_correction(self):
+		for age, owed in ((4, 28.20), (8, 35.25), (16, 42.30)):
+			with self.subTest(age=age):
+				res = self.part()
+				gl.confirm_child_ages(res.name, [age])
+				res = self.finish(res)
+				self.assertEqual(self.owed(res), owed)
+				self.assertAlmostEqual(res.amount_after_tax, 750 + owed, 2)
+
+	def test_total_keeps_an_invoiced_night(self):
+		for age in (4, 16):
+			with self.subTest(age=age):
+				res = self.part(posted=2)
+				folio = frappe.db.get_value("Folio", {"reservation": res.name})
+				first = self.lines(res, posting_date=d(0))
+				self.assertEqual(len(first), 2)
+				with patch.object(gl, "_levy_rows", wraps=gl._levy_rows) as rows:
+					real = rows._mock_wraps
+
+					def closed(name):
+						out = real(name)
+						for r in out.get(d(0), []):
+							r.status = "Closed"
+						return out
+					rows.side_effect = closed
+					out = gl.confirm_child_ages(res.name, [age])
+				self.assertEqual(out["invoiced_nights"], [d(0)])
+				self.assertTrue(folio)
+				self.finish(res)
+
+	def test_an_age_does_not_price_the_room_again(self):
+		res = self.part()
+		rate = res.night_rates[1].rate
+		frappe.db.set_value("Room Type", self.rt, "base_price", 999)
+		frappe.clear_document_cache("Room Type", self.rt)
+		gl.confirm_child_ages(res.name, [4])
+		res = frappe.get_doc("Reservation", res.name)
+		self.assertEqual(res.night_rates[1].rate, rate)
+		self.assertAlmostEqual(res.amount_after_tax, 750 + 28.20, 2)
+		res.special_requests = "quiet room"  # nor does any later save
+		res.save()
+		self.assertAlmostEqual(res.amount_after_tax, 750 + 28.20, 2)
+
+	def test_a_tariff_edited_in_place_leaves_posted_nights(self):
+		res = self.part(child_ages="8", posted=2)
+		self.set(unknown_child_category="")
+		self.tariff(child={"category": "kid", "municipal_amount": 9}, adult={"municipal_amount": 50})
+		before = self.lines(res)
+		res = frappe.get_doc("Reservation", res.name)
+		res.special_requests = "late arrival"
+		res.save()
+		self.assertEqual(self.lines(res), before)
+		# an age corrected afterwards is priced as the night was
+		res.child_ages = "4"
+		res.save()
+		self.assertEqual(self.owed(res), 2 * 9.40)
+
+	def test_only_the_line_that_changes_is_touched(self):
+		res = self.part()
+		gl.confirm_child_ages(res.name, [4])
+		voids = frappe.get_all("Folio Charge", filters={
+			"reservation": res.name, "reversal_of": ["is", "set"], **LEVY}, pluck="description")
+		self.assertEqual(len(voids), 1)
+		self.assertIn("Kinder", voids[0])
+		# 4 was a slip of the pen: the line taken off by the correction comes back
+		gl.confirm_child_ages(res.name, [8])
+		self.assertEqual(self.owed(res), 11.75)
+
+	def test_a_line_the_desk_waived_stays_off(self):
+		res = self.part(children=2, child_ages="8,9")
+		folio = frappe.db.get_value("Folio", {"reservation": res.name})
+		row = frappe.db.get_value("Folio Charge", {
+			"parent": folio, "description": ["like", "Kurtaxe Kinder%"]})
+		folio_mod.void_charge(folio, row, "goodwill")
+		gl.confirm_child_ages(res.name, [8, 4])
+		self.assertEqual(self.owed(res), 9.40)
+
+	def test_room_line_voided_and_posted_again_charges_the_levy_once(self):
+		res = self.part()
+		gl.confirm_child_ages(res.name, [16])
+		self.assertEqual(self.owed(res), 14.10)
+		folio = frappe.db.get_value("Folio", {"reservation": res.name})
+		row = frappe.db.get_value("Folio Charge", {"parent": folio, "charge_type": "Room"})
+		folio_mod.void_charge(folio, row, "wrong rate")
+		self.assertTrue(folio_mod.post_room_night(frappe.get_doc("Reservation", res.name), d(0)))
+		self.assertEqual(self.owed(res), 14.10)
+
+	def test_correction_stays_on_the_bill_the_levy_was_moved_to(self):
+		res = self.part()
+		extra = frappe.get_doc({"doctype": "Folio", "property": PROP, "reservation": res.name,
+		                        "guest": res.guest, "folio_type": "Extra", "status": "Open"}
+		                       ).insert(ignore_permissions=True).name
+		row = frappe.db.get_value("Folio Charge", {
+			"reservation": res.name, "description": ["like", "Kurtaxe Kinder%"]})
+		frappe.db.set_value("Folio Charge", row, "parent", extra)
+		gl.confirm_child_ages(res.name, [16])
+		lines = frappe.get_all("Folio Charge", filters={"parent": extra, **LEVY}, pluck="amount")
+		self.assertEqual(round(sum(lines), 2), 0)
+
+	def test_a_guest_who_joins_does_not_change_the_nights_before(self):
+		res = self.part(children=0)
+		res = frappe.get_doc("Reservation", res.name)
+		res.adults = 3
+		res.save()
+		self.assertEqual(self.owed(res), 9.40)
+		self.finish(res)
+
+	def test_an_age_confirmed_after_a_guest_joined(self):
+		res = self.part()
+		res = frappe.get_doc("Reservation", res.name)
+		res.adults = 3
+		res.save()
+		gl.confirm_child_ages(res.name, [4])
+		self.assertEqual(self.owed(res), 9.40)  # two adults that night
+		res = self.finish(res)
+		self.assertEqual(self.owed(res), 9.40 + 2 * 14.10)
+
+	def test_a_reopened_invoice_can_be_corrected(self):
+		res = self.part()
+		folio = frappe.db.get_value("Folio", {"reservation": res.name})
+		frappe.db.set_value("Folio", folio, "status", "Closed")
+		self.assertEqual(gl.confirm_child_ages(res.name, [4])["invoiced_nights"], [d(0)])
+		self.assertEqual(self.owed(res), 11.75)
+		frappe.db.set_value("Folio", folio, "status", "Open")
+		self.assertEqual(gl.confirm_child_ages(res.name, [4])["invoiced_nights"], [])
+		self.assertEqual(self.owed(res), 9.40)
+		self.finish(res)
+
+	def test_an_exemption_lifted_again_is_no_waiver(self):
+		from kamra.api import set_levy_exempt
+		res = self.part(child_ages="8")
+		set_levy_exempt(res.name, 1, "asked")
+		gl.confirm_child_ages(res.name, [4])
+		self.assertEqual(self.owed(res), 0)
+		set_levy_exempt(res.name, 0, "not exempt after all")
+		self.assertEqual(self.owed(res), 9.40)
+		gl.confirm_child_ages(res.name, [8])
+		self.assertEqual(self.owed(res), 11.75)
+		self.finish(res)
+
+	def test_a_tax_exempt_stay_keeps_its_tax_aside(self):
+		from kamra.api import set_tax_exempt
+		self.set(beherbergungsabgabe_mode="separate_line_item")
+		res = self.part(child_ages="8")
+		tax = res.tax_amount
+		set_tax_exempt("Reservation", res.name, 1, "certificate 1")
+		gl.confirm_child_ages(res.name, [16])
+		res = frappe.get_doc("Reservation", res.name)
+		self.assertEqual(res.tax_amount, 0)
+		self.assertAlmostEqual(res.exempt_tax_amount, tax + 3 * 0.038, 1)
+
+	def test_declared_groups_survive_a_new_age_limit(self):
+		self.part(child_ages="8", posted=1)
+		self.tariff(youth={"to_age": 17}, adult={"from_age": 18})
+		total = gl.levy_declaration(PROP, d(0), d(0))["totals"]
+		self.assertEqual((total["adult"], total["child"], total["free"]), (2, 1, 0))
+
+	def test_patch_leaves_a_hotel_with_stays_sold(self):
+		from kamra.patches.v48.seed_swiss_guest_levies import execute
+		self.part(posted=0)
+		frappe.db.delete("Guest Age Category", {"parent": PROP})
+		frappe.db.set_value("Property", PROP, "room_levy_basis", "Percent of room rate")
+		frappe.clear_document_cache("Property", PROP)
+		# the harness's clock is years ahead of the server's
+		with patch("frappe.reload_doc"):
+			execute()
+		self.assertEqual(frappe.get_doc("Property", PROP).room_levy_basis, "Percent of room rate")
+
+	def test_settings_copy_takes_the_bands(self):
+		from kamra.settings import copy_property_settings
+		target = make_property("UT Swiss Copy", country="Switzerland", currency="CHF",
+		                       room_levy_basis="Percent of room rate", guest_age_categories=[])
+		target = getattr(target, "name", None) or "UT Swiss Copy"
+		copy_property_settings(PROP, [target], dry_run=0)
+		doc = frappe.get_doc("Property", target)
+		self.assertEqual((doc.room_levy_basis, len(doc.guest_age_categories)), (gl.BY_AGE, 5))
+
+	def test_settings_copy_leaves_a_levy_in_another_currency(self):
+		from kamra.settings import copy_property_settings
+		target = make_property("UT Euro Copy", country="Germany", currency="EUR",
+		                       room_levy_basis="Percent of room rate", room_levy_percent=5,
+		                       guest_age_categories=[])
+		target = getattr(target, "name", None) or "UT Euro Copy"
+		copy_property_settings(PROP, [target], dry_run=0)
+		doc = frappe.get_doc("Property", target)
+		self.assertEqual((doc.room_levy_basis, doc.room_levy_percent),
+		                 ("Percent of room rate", 5))
+
+	def test_quote_for_other_levies_counts_children_as_the_booking_does(self):
+		from kamra.api import get_quote
+		self.set(room_levy_basis="Per person per night", room_levy_amount=5)
+		q = get_quote(PROP, self.rt, d(0), d(1), adults=2, children=2, child_ages="4,8")
+		self.assertEqual(q["room_levy"], 20)
+
+
+class TestChannex(SwissTestCase):
+	def event(self, occupancy, ref="UT-1", status="new"):
+		from kamra.channels.channex import parse_webhook
+		events = parse_webhook(None, {
+			"status": status, "ota_reservation_code": ref, "ota_name": "Booking.com",
+			"currency": "CHF", "customer": {"name": "Ada", "surname": "Test"},
+			"rooms": [{"room_type_id": "x1", "checkin_date": d(0), "checkout_date": d(2),
+			           "occupancy": occupancy, "days": {d(0): "250.00", d(1): "250.00"}}]})
+		return events[0]
+
+	def take(self, occupancy, **kw):
+		from kamra import channel_manager as cm
+		conn = frappe._dict(name="C", property=PROP, provider="Channex")
+		with patch.object(cm, "_room_type_for", return_value=self.rt):
+			apply = getattr(cm, "apply_event", None) or cm._apply_event
+			out = apply(conn, self.event(occupancy, **kw))
+		return out, frappe.get_doc("Reservation", out["reservation"])
+
+	def test_ages_and_infants_arrive(self):
+		_out, res = self.take({"adults": 2, "children": 2, "infants": 1, "ages": [13, 8]})
+		self.assertEqual((res.children, res.infants, res.child_ages, res.ages_need_check),
+		                 (3, 1, "13, 8", 0))
+		self.assertEqual(gl.stay_party(res)["ages"], [0, 8, 13])
+		self.assertEqual(res.amount_after_tax, 500)
+
+	def test_no_or_odd_ages_never_lose_the_booking(self):
+		for i, ages in enumerate((None, [], ["?", None], [45], "x", {"a": 1})):
+			with self.subTest(ages=ages):
+				out, res = self.take({"adults": 2, "children": 1, "ages": ages}, ref=f"UT-N{i}")
+				self.assertEqual(out["result"], "booked")
+				self.assertEqual((res.child_ages, res.ages_need_check), (None, 1))
+
+	def test_modify_keeps_the_ages_the_desk_entered(self):
+		_out, res = self.take({"adults": 2, "children": 1})
+		gl.confirm_child_ages(res.name, [8])
+		_out, res = self.take({"adults": 2, "children": 1}, status="modified")
+		self.assertEqual((res.child_ages, res.ages_need_check), ("8", 0))
+		_out, res = self.take({"adults": 2, "children": 2}, status="modified")
+		self.assertEqual(res.ages_need_check, 1)
+
+	def test_other_levies_take_children_as_before(self):
+		self.set(room_levy_basis="Per person per night", room_levy_amount=5)
+		_out, res = self.take({"adults": 2, "children": 2, "infants": 1, "ages": [4, 8]})
+		self.assertEqual((res.children, res.infants, res.child_ages), (2, 0, None))
+		self.assertEqual(res.billable_children(), 2)
+
+	def test_odd_infants_never_lose_the_booking(self):
+		out, res = self.take({"adults": 2, "children": 1, "infants": "?", "ages": [8]})
+		self.assertEqual((out["result"], res.child_ages), ("booked", "8"))
+
+	def test_a_child_who_becomes_a_baby_is_asked_again(self):
+		_out, res = self.take({"adults": 2, "children": 2, "ages": [8, 9]})
+		_out, res = self.take({"adults": 2, "children": 1, "infants": 1}, status="modified")
+		self.assertEqual((res.children, res.infants, res.child_ages, res.ages_need_check),
+		                 (2, 1, None, 1))

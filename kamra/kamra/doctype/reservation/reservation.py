@@ -464,6 +464,7 @@ class Reservation(Document):
 		self.apply_negotiated_rate_plan()
 		self.keep_hand_set_nights()
 		self.split_held_nights_again()
+		self.check_child_ages()
 		self.follow_new_dates()  # see whole_price_change
 		self.apply_pricing()
 		from kamra import tax_exempt
@@ -723,6 +724,10 @@ class Reservation(Document):
 			for occ in self.occupants:
 				if occ.age and int(occ.age) <= free_child_age:
 					free_children += 1
+		from kamra.guest_levies import by_age, parse_ages
+		if self.get("child_ages") and by_age(frappe.get_cached_doc("Property", self.property)):
+			free_children = max(free_children, sum(
+				1 for a in parse_ages(self.child_ages, strict=False) if a <= free_child_age))
 		if getattr(self, "infants", None):
 			free_children = max(free_children, int(self.infants))
 
@@ -775,6 +780,11 @@ class Reservation(Document):
 		# same rule: only when a child is exempt by age
 		if self.levy_free_children():
 			inputs["levy_free_children"] = self.levy_free_children()
+		# a levy by guest age needs the ages; they are left out of the lock key
+		# (rate_lock_key_for), and follow_guest_ages moves the total instead
+		from kamra import guest_levies
+		if guest_levies.by_age(frappe.get_cached_doc("Property", self.property)):
+			inputs["levy_guests"] = guest_levies.stay_party(self)
 		# nights the desk priced by hand: only when there are some, so every
 		# other booking's rate-lock key stays the same
 		hand = self.hand_set_prices()
@@ -935,7 +945,7 @@ class Reservation(Document):
 		if self.meal_plan:
 			mp = frappe.db.get_value(
 				"Meal Plan", self.meal_plan,
-				["price_per_adult", "price_per_child"], as_dict=True) or {}
+				["code", "price_per_adult", "price_per_child"], as_dict=True) or {}
 			meal = round(float(meal_night_net(
 				self.property, mp, self.adults or 1, self.children)), 6)
 		return [{"stay_date": d,
@@ -950,7 +960,7 @@ class Reservation(Document):
 		shown prices. An extra carries its levy as the booking was sold
 		(booking_reading). A fixed levy goes by the number of nights
 		(_fixed_levy_money)."""
-		from kamra.folio import _fnb_gst, booking_reading
+		from kamra.folio import _meal_gst, booking_reading
 		from kamra.pricing import (
 			extra_net,
 			levy_digits,
@@ -975,7 +985,8 @@ class Reservation(Document):
 			extras.append((flt(extra_net(self.property, over, gst, reading)), gst, reading))
 		meal = flt(row.meal_amount) if self.meal_plan else 0.0
 		if meal:
-			extras.append((meal, flt(_fnb_gst(self.property)), booking_reading(self)))
+			code = frappe.db.get_value("Meal Plan", self.meal_plan, "code")
+			extras.append((meal, flt(_meal_gst(self.property, code)), booking_reading(self)))
 		for amount, rate, reading in extras:
 			base, tax = base + amount, tax + amount * rate / 100
 			if reading["levy_on_extras"] and not cint(self.get("levy_exempt")) \
@@ -989,8 +1000,14 @@ class Reservation(Document):
 		"""(before tax, tax) of a fixed levy (city tax per person / night) the
 		folio bills over `nights` nights of this stay; nothing for a % levy or
 		an exempt stay."""
+		from kamra import guest_levies
 		from kamra.pricing import fixed_levy_night, fixed_levy_nights
 		prop = frappe.get_cached_doc("Property", self.property)
+		if guest_levies.by_age(prop):
+			return guest_levies.money([
+				line for lines in guest_levies.stay_lines(
+					prop, guest_levies.stay_party(self), self.check_in_date, nights,
+					cint(self.get("levy_exempt"))).values() for line in lines])
 		one = flt(fixed_levy_night(prop, self.adults, self.children,
 		                           cint(self.get("levy_exempt"))), 2)
 		base = one * fixed_levy_nights(prop, nights)
@@ -1072,6 +1089,7 @@ class Reservation(Document):
 	def rate_lock_key_for(inputs: dict) -> str:
 		import hashlib
 		import json
+		inputs = {k: v for k, v in inputs.items() if k != "levy_guests"}
 		raw = json.dumps(inputs, sort_keys=True, default=str)
 		return hashlib.sha1(raw.encode()).hexdigest()[:20]  # nosec B324 -- change detector, not security
 
@@ -1117,8 +1135,15 @@ class Reservation(Document):
 		# keep_price: a save that only corrects a record (see change_booking_source)
 		# must not re-price, even when the lock is older than the rate card
 		if (not self.is_new() and self.get("night_rates")
-				and (self.get("rate_lock_key") == key or self.flags.get("keep_price"))
+				and (self.get("rate_lock_key") == key or self.flags.get("keep_price")
+				     or self.only_ages_changed(inputs))
 				and not self.has_value_changed("auto_price")):
+			if self.only_ages_changed(inputs):
+				# sold at this price, whoever turned out young
+				if self.get_doc_before_save().keeps_moved_price():
+					self.price_kept_for = self.sold_as_key()
+				self.rate_lock_key = key
+			self.follow_guest_ages()
 			self._apply_commission()
 			return
 
@@ -1129,6 +1154,57 @@ class Reservation(Document):
 				self.is_new() or self.has_value_changed("voucher")),
 		)
 		self.apply_quote(q, key)
+
+	def only_ages_changed(self, inputs: dict) -> bool:
+		"""Where the levy goes by guest age, ages are asked for its sake, often
+		at check-in. A child who turns out to be young enough to stay free is no
+		reason to price a sold room again at today's rates."""
+		from kamra import guest_levies
+		before = self.get_doc_before_save()
+		if not before or not guest_levies.by_age(
+				frappe.get_cached_doc("Property", self.property)):
+			return False
+		if any(cint(before.get(k)) != cint(self.get(k)) for k in ("adults", "children")):
+			return False
+		was = before.quote_inputs()
+		if self.get("rate_lock_key") != self.rate_lock_key_for(was):
+			return False
+		ages = ("children", "levy_free_children", "levy_guests")
+		return ({k: v for k, v in was.items() if k not in ages}
+		        == {k: v for k, v in inputs.items() if k not in ages})
+
+	def follow_guest_ages(self):
+		"""A child's age that comes to light moves the total by its levy and
+		nothing else: the room keeps the price it was sold at."""
+		from kamra import guest_levies
+		before = self.get_doc_before_save()
+		if not before or not guest_levies.by_age(
+				frappe.get_cached_doc("Property", self.property)):
+			return
+		self.add_levy_money(*guest_levies.ages_money(self, before))
+
+	def add_levy_money(self, base, tax):
+		if abs(base) < 0.005 and abs(tax) < 0.005:
+			return
+		from kamra.ledger import booked_total
+		self.amount_before_tax = round(flt(self.amount_before_tax) + base, 2)
+		if cint(self.get("tax_exempt")) and not flt(self.tax_amount):
+			# its tax waits aside (tax_exempt.stay_totals)
+			self.exempt_tax_amount = round(flt(self.get("exempt_tax_amount")) + tax, 2)
+		else:
+			self.tax_amount = round(flt(self.tax_amount) + tax, 2)
+		self.amount_after_tax = booked_total(self.property, round(
+			flt(self.amount_before_tax) + flt(self.tax_amount), 2))
+
+	def check_child_ages(self):
+		"""Keep the children's ages readable, and mark the stay while the levy
+		has to assume one. Never refuses: a channel's booking comes through here."""
+		from kamra import guest_levies
+		if self.get("child_ages"):
+			self.child_ages = guest_levies.ages_text(
+				guest_levies.parse_ages(self.child_ages, strict=False))
+		self.ages_need_check = 1 if self.status not in ("Cancelled", "No Show") \
+			and guest_levies.needs_age_check(self) else 0
 
 	def apply_quote(self, q: dict, key: str | None):
 		"""Put a quote on the booking: its amounts, the immutable snapshot and
@@ -1152,6 +1228,10 @@ class Reservation(Document):
 			from kamra.ledger import booked_total
 			self.amount_after_tax = booked_total(self.property, round(
 				flt(self.amount_before_tax) + flt(self.tax_amount), 2))
+		if not self.is_new():
+			# held above as the bill has them; on_update corrects their ages
+			from kamra.guest_levies import correction_money
+			self.add_levy_money(*correction_money(self))
 		self.rate_lock_key = key
 		self._apply_commission()
 
@@ -1186,7 +1266,7 @@ class Reservation(Document):
 		if self.meal_plan:
 			mp = frappe.db.get_value(
 				"Meal Plan", self.meal_plan,
-				["price_per_adult", "price_per_child"], as_dict=True) or {}
+				["code", "price_per_adult", "price_per_child"], as_dict=True) or {}
 			from kamra.pricing import extra_reading, meal_night_net
 			meal = round(float(meal_night_net(
 				self.property, mp, self.adults or 1, self.children,
@@ -1302,16 +1382,29 @@ class Reservation(Document):
 		# a fixed levy (city tax per person / night) does not follow the rate,
 		# only the party and the number of nights the city taxes
 		fixed, cap = 0.0, cint(prop.get("room_levy_max_nights"))
-		if not percent and any(flt(r["rate"]) for r in rows):
+		from kamra import guest_levies
+		aged = None  # {night: (levy, its tax)} for a levy by guest age
+		if guest_levies.by_age(prop):
+			aged = {night: guest_levies.money(lines) for night, lines in guest_levies.stay_lines(
+				prop, guest_levies.stay_party(self), self.check_in_date,
+				date_diff(self.check_out_date, self.check_in_date), exempt).items()}
+		elif not percent and any(flt(r["rate"]) for r in rows):
 			party = self.quote_inputs()
 			fixed = float(fixed_levy_night(
 				prop, party["adults"], party["children"], exempt, self.room_type,
 				party.get("levy_free_children", 0)))
 
 		def quoted_levy(night, rate):
+			if aged is not None:
+				return aged.get(night, (0.0, 0.0))[0]
 			if percent:
 				return rate * levy_pct
 			return 0.0 if cap and date_diff(night, self.check_in_date) >= cap else fixed
+
+		def quoted_levy_tax(night, amount, rate):
+			if aged is not None:
+				return aged.get(night, (0.0, 0.0))[1]
+			return amount * rate / 100 if levy_taxed else 0
 
 		# a voucher takes its share off a % levy too. `billed_levy`: the nights
 		# a levy was ever posted for, voided since or not
@@ -1390,7 +1483,7 @@ class Reservation(Document):
 				bb, bg = flt(b.rate), flt(b.gst_rate)
 				held_levy = quoted_levy(night, bb)
 				c = {"base": bb, "gst_rate": bg, "levy_base": held_levy,
-				     "levy_tax": held_levy * bg / 100 if levy_taxed else 0}
+				     "levy_tax": quoted_levy_tax(night, held_levy, bg)}
 				row["demand_premium_pct"] = flt(b.demand_premium_pct)
 			if not c:
 				continue
@@ -1423,7 +1516,7 @@ class Reservation(Document):
 			# ponytail: the quote taxes its levy at the stay's average rate;
 			# a per-night levy rate here can differ by a rounding paisa
 			levy_new = quoted_levy(night, new)
-			levy_tax_new = levy_new * new_gst / 100 if levy_taxed else 0
+			levy_tax_new = quoted_levy_tax(night, levy_new, new_gst)
 			# a billed night that gains or loses its levy because the exemption
 			# changed gains or loses it net of the voucher's share
 			counted = 1.0
@@ -1638,6 +1731,9 @@ class Reservation(Document):
 				or previous.get("rate_lock_key") != self.get("rate_lock_key")):
 			from kamra.folio import sync_voucher_discount
 			sync_voucher_discount(self)
+		if previous:
+			from kamra.guest_levies import sync_posted_nights
+			self.flags.levy_nights_invoiced = sync_posted_nights(self)
 		old_status = previous.status if previous else None
 		if self.status == old_status:
 			return

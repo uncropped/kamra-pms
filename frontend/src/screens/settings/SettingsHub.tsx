@@ -55,6 +55,7 @@ import {
 } from "./cards"
 import { CopySettingsSheet } from "./CopySettingsSheet"
 import { EmailInboxPage } from "./EmailInboxPage"
+import { LevyTariffCard } from "./LevyTariffCard"
 import { LanguagesPage } from "./LanguagesPage"
 import { McpAccessPage } from "./McpAccessPage"
 import { ModulePage, Switch, type OptionSources } from "./ModulePage"
@@ -464,6 +465,9 @@ export default function SettingsHub() {
                   .map((k) => String(mod.values[k])).join("|")}
                 property={property}
               />
+            )}
+            {mod.sections.some((s) => s.id === "guest_levies") && (
+              <LevyTariffCard property={property} canEdit={mod.can_edit} onChanged={load} />
             )}
             {mod.id === "housekeeping" && <LaundryRatesCard property={property} />}
             {mod.id === "revenue" && <HurdleRatesCard property={property} />}
