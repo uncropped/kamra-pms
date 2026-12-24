@@ -686,7 +686,7 @@ def _apply_event(conn, e: dict, requested_reason: str | None = None) -> dict:
 		doc.check_in_date = e["check_in"]
 		doc.check_out_date = e["check_out"]
 		doc.adults = e.get("adults") or 2
-		doc.children = e.get("children") or 0
+		_take_children(doc, e)
 		# #468 follow-up: a modify carries the contact line too - the new one
 		# when the channel sends a contact the profile can't hold, else the one
 		# the reservation already had.
@@ -729,7 +729,6 @@ def _apply_event(conn, e: dict, requested_reason: str | None = None) -> dict:
 		"check_in_date": e["check_in"],
 		"check_out_date": e["check_out"],
 		"adults": e.get("adults") or 2,
-		"children": e.get("children") or 0,
 		"source": "OTA",
 		"status": "Requested" if requested_reason else "Confirmed",
 		"channel": e.get("channel"),
@@ -738,6 +737,7 @@ def _apply_event(conn, e: dict, requested_reason: str | None = None) -> dict:
 		# the OTA already sold at its price - keep their number, don't reprice
 		"auto_price": 0 if requested_reason or e.get("total") else 1,
 	})
+	_take_children(doc, e)
 	if e.get("total"):
 		doc.amount_after_tax = e["total"]
 		lock_channel_rates(doc, e["total"], e.get("nightly"))
@@ -766,6 +766,26 @@ def _apply_event(conn, e: dict, requested_reason: str | None = None) -> dict:
 	# on_reservation_change doc_event this insert fires - no ad-hoc enqueue.
 	return {"ota_ref": e.get("ota_ref"), "result": "booked",
 	        "reservation": doc.name}
+
+
+def _take_children(doc, e) -> None:
+	"""The party's children as the channel tells them. Babies it counts apart
+	are on the booking too, where the levy goes by guest age. Ages the desk has entered stay when
+	a later message for the same children brings none."""
+	from kamra.guest_levies import ages_text, by_age, parse_ages
+	children = cint(e.get("children"))
+	if not by_age(frappe.get_cached_doc("Property", doc.property)):
+		doc.children = children
+		return
+	# None: this channel does not tell babies apart, so what the desk set stays
+	infants = cint(doc.get("infants")) if e.get("infants") is None else max(cint(e["infants"]), 0)
+	if e.get("infants") is not None:
+		children += infants
+	infants = min(infants, children)
+	ages = parse_ages(e.get("child_ages"), strict=False)
+	if ages or (children, infants) != (cint(doc.children), cint(doc.get("infants"))):
+		doc.child_ages = ages_text(ages)
+	doc.children, doc.infants = children, infants
 
 
 def split_held_night(property: str, room_type_doc, gross, exempt) -> tuple:

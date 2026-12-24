@@ -967,8 +967,8 @@ def meal_night_net(property: str, plan, adults, children,
 	prices), read like any extra (`extra_net`)."""
 	price = (int(adults or 0) * _dec(plan.get("price_per_adult"))
 	         + int(children or 0) * _dec(plan.get("price_per_child")))
-	from kamra.folio import _fnb_gst
-	return extra_net(property, price, _fnb_gst(property), reading)
+	from kamra.folio import _meal_gst
+	return extra_net(property, price, _meal_gst(property, plan.get("code")), reading)
 
 
 def levy_digits(property: str) -> int:
@@ -1530,6 +1530,7 @@ def quote(
 	extras_carry_levy: bool | None = None,
 	levy_exempt: bool = False,
 	levy_free_children: int = 0,
+	levy_guests: dict | None = None,
 	voucher_cap: float = 0,
 	booked_on=None,
 	booking_window: bool = True,
@@ -1542,7 +1543,10 @@ def quote(
 	`booked_on` is the day the booking is made, for early-bird and last-minute
 	discounts (today when None: a booking priced again keeps its own day).
 	booking_window=False leaves them out (the channel push: a rate sent to an
-	OTA has no booking day)."""
+	OTA has no booking day).
+
+	`levy_guests` (guest_levies.party) is who is staying, for a levy charged by
+	guest age; without it every child counts as one of unknown age."""
 	# a stay for a company is priced on the plan the company negotiated,
 	# unless the caller named a plan of its own
 	company_plan = False
@@ -1834,16 +1838,14 @@ def quote(
 			los_saved *= room_total / old_room_total
 			window_saved *= room_total / old_room_total
 
-	from kamra.folio import _fnb_gst
-	FNB_GST = _fnb_gst(property)
-
 	billable_nights = max(nights, 1)
-	meal_total = Decimal(0)
+	meal_total = meal_tax = Decimal(0)
 	if meal_plan:
+		from kamra.folio import _meal_gst
 		mp = frappe.get_doc("Meal Plan", meal_plan)
 		meal_total = billable_nights * meal_night_net(property, mp, adults, children,
 		                                              reading)
-	meal_tax = meal_total * _dec(FNB_GST) / Decimal(100)
+		meal_tax = meal_total * _dec(_meal_gst(property, mp.code)) / Decimal(100)
 
 	subtotal = room_total + meal_total
 
@@ -1911,14 +1913,26 @@ def quote(
 	# discount does not touch
 	levy_pct = _dec(prop.get("room_levy_percent") or 0) if levy_is_percent(prop) else Decimal(0)
 	levy = levy_tax = Decimal(0)
-	if levy_pct > 0 and room_total and not levy_exempt:
+	from kamra import guest_levies
+	aged_levy = None
+	if guest_levies.by_age(prop):
+		# owed for each guest and night, whatever the room costs; each line
+		# has its own tax. A day-use stay has no night.
+		aged_levy = [line for lines in guest_levies.stay_lines(
+			prop, levy_guests or guest_levies.party(adults, children),
+			check_in_date, nights, levy_exempt).values() for line in lines]
+		base, own_tax = guest_levies.money(aged_levy)
+		levy, levy_tax = _dec(base), _dec(own_tax)
+		tax += levy_tax
+		total_base += levy
+	elif levy_pct > 0 and room_total and not levy_exempt:
 		room_net = room_total * (taxable / subtotal) if subtotal else room_total
 		levy = room_net * levy_pct / Decimal(100)
 	elif room_total:
 		levy = fixed_levy_night(
 			prop, adults, children, levy_exempt, room_type, levy_free_children
 		) * fixed_levy_nights(prop, billable_nights)
-	if levy:
+	if levy and aged_levy is None:
 		if cint(prop.get("room_levy_taxable") if prop.get("room_levy_taxable") is not None else 1):
 			avg_gst = room_tax / room_total * Decimal(100)
 			levy_tax = levy * avg_gst / Decimal(100)
@@ -1942,7 +1956,11 @@ def quote(
 	from kamra.ledger import rounding_for
 	rounding = rounding_for(property, total_base + tax)
 	total = total_base + tax + rounding
-	effective_pct = float(tax / total_base * 100) if total_base else 0
+	# a levy by guest age carries its own rate, often none: it isn't in the
+	# room's percentage
+	levied = levy if aged_levy is not None else Decimal(0)
+	pct_base = total_base - levied
+	effective_pct = float((tax - (levy_tax if levied else 0)) / pct_base * 100) if pct_base else 0
 
 	deposit_required = float(prop.get("security_deposit_amount") or 0)
 
@@ -2004,7 +2022,14 @@ def quote(
 			"nights_applied": billable_nights
 				if prop.get("pet_charge_basis") == "Per night" else 0,
 		})
-	if levy:
+	for label in dict.fromkeys(line["label"] for line in aged_levy or []):
+		mine = [line for line in aged_levy if line["label"] == label]
+		base, own_tax = guest_levies.money(mine)
+		line_items.append({
+			"component": "room_levy", "description": label,
+			"amount": base, "tax_amount": own_tax, "nights_applied": nights,
+		})
+	if levy and aged_levy is None:
 		line_items.append({
 			"component": "room_levy",
 			"description": prop.get("room_levy_label") or "Room levy",

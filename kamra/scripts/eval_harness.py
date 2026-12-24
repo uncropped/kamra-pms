@@ -15046,6 +15046,108 @@ def t_password_login_off():
 		frappe.clear_cache(doctype="System Settings")
 
 
+@check("Switzerland pack: MWST split, Adelboden Kurtaxe and cantonal levy by age, UID invoice")
+def check_switzerland_adelboden_tax_and_levies():
+	from kamra import guest_levies
+	from kamra.api import _apply_country_defaults, _resolve_charge_gst, create_booking, folio_invoice, get_quote
+	from kamra.authz import act_as
+	from kamra.folio import open_folio, post_room_night
+	from kamra.localization import pack_for, supported_countries
+
+	name = "EVAL Swiss Hotel"
+	first = add_days(nowdate(), 400)
+	saved = frappe.db.get_value("Property", P, ["country", "city", "currency", "gstin",
+	                                            "rates_include_tax"], as_dict=True)
+	tariff = None
+	try:
+		values = {"property_name": name, "country": "Switzerland", "city": "Adelboden",
+		          "gstin": "che123456788"}
+		_apply_country_defaults(values)
+		assert (values["currency"], values["rates_include_tax"]) == ("CHF", 1), values
+		prop = frappe.get_doc({"doctype": "Property", **values}).insert(ignore_permissions=True)
+		assert prop.gstin == "CHE-123.456.788 MWST", prop.gstin
+		assert "Switzerland" in {row["country"] for row in supported_countries()}
+		pack = pack_for(name)
+		assert pack.__name__ == "kamra.localization.switzerland", pack.__name__
+		rt = frappe.get_doc({
+			"doctype": "Room Type", "property": name, "room_type_code": "FAM",
+			"room_type_name": "Family", "base_price": 250, "base_occupancy": 6,
+			"adults_capacity": 4, "children_capacity": 4,
+		}).insert(ignore_permissions=True).name
+		frappe.get_doc({"doctype": "Room", "property": name, "room_type": rt,
+		                "room_number": "1"}).insert(ignore_permissions=True)
+
+		def split(gross, rate):
+			net = round(gross / (1 + rate / 100), 2)
+			return net, round(gross - net, 2)
+
+		# CHF 250 with the tax in it, one night
+		q = get_quote(name, rt, first, add_days(first, 1), adults=2)
+		night = q["nightly"][0]
+		assert night["gst_rate"] == 3.8, night
+		assert (round(night["rate"], 2), round(q["tax_amount"], 2)) == (240.85, 9.15), q
+		# CHF 100 of dinner with the tax in it
+		dinner = _resolve_charge_gst(name, "Food & Beverage", "Dinner", 0, 0, has_stay=True)
+		assert dinner == 8.1 and split(100, dinner) == (92.51, 7.49), dinner
+		assert _resolve_charge_gst(name, "Food & Beverage", "Breakfast", 0, 0, has_stay=True) == 3.8
+		assert _resolve_charge_gst(name, "Food & Beverage", "Breakfast", 0, 0) == 8.1
+
+		# two nights, guests aged 35, 33, 13, 8 and 4, booked by the desk
+		with act_as("Administrator"):
+			booked = create_booking(
+				property=name, room_type=rt, check_in_date=first,
+				check_out_date=add_days(first, 2), guest_name="Eval Swiss Family",
+				phone="+41 79 555 28 20", adults=2, children=3, child_ages=[13, 8, 4])
+		res = frappe.get_doc("Reservation", booked["reservation"])
+		assert (res.adults, res.children, res.ages_need_check) == (2, 3, 0), res.as_dict()
+		assert round(res.amount_after_tax, 2) == 528.20, res.amount_after_tax
+		folio = open_folio(res)
+		for i in range(2):
+			assert post_room_night(res, add_days(first, i))
+			assert not post_room_night(res, add_days(first, i)), "a night was billed twice"
+		doc = frappe.get_doc("Folio", folio)
+		from kamra.api import _post_folio_charge
+		_post_folio_charge(folio, "Food & Beverage", "Dinner", 100, 0, tax_inclusive=True)
+		inv = folio_invoice(folio)
+		levies = [ln for ln in inv["lines"] if ln["charge_type"] == "Room Levy"]
+		assert round(sum(ln["amount"] for ln in levies), 2) == 28.20, levies
+		assert {ln["gst_rate"] for ln in levies} == {0}, levies
+		assert {r["label"]: (r["guest_nights"], r["amount"], r["tax"]) for r in inv["guest_levies"]} \
+			== {"Kurtaxe Erwachsene": (4, 18.8, 0), "Kurtaxe Kinder (6–15)": (4, 9.4, 0)}, inv["guest_levies"]
+		out = guest_levies.levy_declaration(name, first, add_days(first, 1))
+		assert (out["totals"]["municipal_due"], out["totals"]["cantonal_due"],
+		        out["billed_to_guests"]) == (28.20, 4.00, 28.20), out
+		assert [(n["adult"], n["child"], n["free"]) for n in out["nights"]] == [(2, 2, 1)] * 2, out
+
+		# the invoice names what Swiss law asks for
+		assert inv["property"]["tax_id_label"] == "UID / MWST-Nr.", inv["property"]
+		assert pack.locale(prop)["currency"] == "CHF" and pack.locale(prop)["currency_symbol"] == "CHF "
+		assert inv["stay"]["service_period"] == {
+			"from": str(res.check_in_date), "to": str(res.check_out_date)}, inv["stay"]
+		rates = {r["rate"]: (round(r["taxable"], 2), round(r["total_tax"], 2), round(r["gross"], 2))
+		         for r in inv["tax_summary"]}
+		assert rates == {0: (28.2, 0, 28.2), 3.8: (481.7, 18.3, 500), 8.1: (92.51, 7.49, 100)}, rates
+
+		# another municipality, from a date: the nights above stay as charged
+		tariff = guest_levies.save_levy_tariff(name, frappe.as_json([
+			{"category": "child", "from_age": 0, "to_age": 11, "municipal_amount": 0,
+			 "effective_from": add_days(first, 10)},
+			{"category": "adult", "from_age": 12, "municipal_amount": 3, "cantonal_amount": 1,
+			 "effective_from": add_days(first, 10)}]
+			+ guest_levies.levy_tariff(name)["rows"]))
+		later = get_quote(name, rt, add_days(first, 9), add_days(first, 11), adults=2, children=2,
+		                  child_ages="11,12")
+		assert round(later["room_levy"], 2) == round(9.4 + 4.7 + 9, 2), later["room_levy"]
+		assert guest_levies.levy_declaration(name, first, add_days(first, 1)) == out
+		assert doc.name == folio
+	finally:
+		frappe.db.set_value("Property", P, dict(saved))
+		frappe.clear_document_cache("Property", P)
+		if tariff:
+			frappe.db.set_value("Property", name, "room_levy_basis", "Percent of room rate")
+		frappe.clear_document_cache("Property", name)
+
+
 def execute():
 	global RT, ROOM
 	# frappe.locale.get_locale_value crashes (UnboundLocalError) when no
@@ -15123,7 +15225,8 @@ def execute():
 		           t_orders_export_formulas, t_walk_in_party, t_checkin_left_to_pay, t_group_bill_blocks_last_checkout, t_ota_prepaid_company_account, t_moved_price_survives_extension,
 		           t_no_discount_charge, t_ota_total_follows_dates, t_multi_room_booking, t_company_room_levy, t_recreation_visit_tax, t_recreation_walk_in_tax, t_guest_bill_buyer, t_mcp_set_room_rate_upsert,
 		           t_mcp_hurdle_rates, t_mcp_holiday_packages, t_payment_link_amount, t_void_payment,
-		           t_move_payments, t_csrf_token_saved_by_another_request, t_password_login_off):
+		           t_move_payments, t_csrf_token_saved_by_another_request, t_password_login_off,
+		           check_switzerland_adelboden_tax_and_levies):
 			fn()
 	finally:
 		frappe.flags.kamra_checkin_steps_off = False

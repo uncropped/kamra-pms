@@ -43,6 +43,13 @@ def _fnb_gst(property):
 	return pack_for(property).fnb_tax_rate(property)
 
 
+def _meal_gst(property, code=None):
+	"""The tax on a stay's meal plan: some countries tax breakfast with the
+	room (localization.meal_plan_tax_rate)."""
+	from kamra.localization import meal_plan_tax_rate, pack_for
+	return meal_plan_tax_rate(pack_for(property), property, code)
+
+
 def _recalculate(folio):
 	charges = tax = Decimal(0)
 	for c in folio.charges:
@@ -1130,7 +1137,7 @@ def post_room_night(reservation, date, folios=None) -> bool:
 				"qty": 1,
 				"rate": meal_amount,
 				"amount": meal_amount,
-				"gst_rate": _fnb_gst(reservation.property),
+				"gst_rate": _meal_gst(reservation.property, mp.code),
 				"auto_posted": 1,
 			}, reading)
 
@@ -1147,6 +1154,10 @@ def _post_room_levy(folios, reservation, date, night_rate):
 
 	from kamra.ledger import calc_digits
 	from kamra.pricing import fixed_levy_night, levy_digits, levy_is_percent, levy_people
+	from kamra import guest_levies
+	if guest_levies.by_age(frappe.get_cached_doc("Property", reservation.property)):
+		# an exempt stay too: its guest nights are still declared
+		return guest_levies.post_night(folios, reservation, date)
 	if reservation.get("levy_exempt"):
 		return  # quoted without it, a % levy as much as a fixed one
 	prop = frappe.get_cached_doc("Property", reservation.property)
@@ -2112,6 +2123,8 @@ def cancel_invoice(folio_name: str, reason: str) -> dict:
 	from kamra import localization as loc
 	loc.on_invoice_cancelled(loc.pack_for(folio.property), folio.name, old,
 	                         reason.strip())
+	from kamra.guest_levies import correct_reopened
+	correct_reopened(folio)
 	return {"cancelled": old, "folio": folio.name}
 
 

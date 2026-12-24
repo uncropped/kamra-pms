@@ -161,6 +161,7 @@ kamra_localization = {
 	"Brasil": "kamra.localization.brazil",
 	"Nicaragua": "kamra.localization.nicaragua",
 	"Germany": "kamra.localization.germany",
+	"Switzerland": "kamra.localization.switzerland",
 	"Philippines": "kamra.localization.philippines",
 	# Frappe's Country record is "Lao Peoples Democratic Republic"
 	"Lao Peoples Democratic Republic": "kamra.localization.laos",
@@ -325,7 +326,7 @@ _PROPERTY_SCOPED = (
 	"Channel Provider Connection", "City Ledger Account", "City Ledger Entry",
 	"Copilot Conversation", "Credit Note", "Discount Voucher", "ERPNext Sync Log", "Exchange Rate",
 	"Exchange Transaction", "Experience", "External POS Charge", "Floor", "Folio", "Folio Ledger Entry",
-	"Folio Reprint", "Group Booking", "Holiday Package", "Housekeeping Task", "Hurdle Rate",
+	"Folio Reprint", "Group Booking", "Guest Levy Night", "Holiday Package", "Housekeeping Task", "Hurdle Rate",
 	"Ingredient", "Ingredient Ledger Entry", "Ingredient Stock", "Kamra Custom Report", "Kamra Notification", "Kitchen Printer",
 	"Laundry Order", "Laundry Rate", "Lost And Found Item", "Loyalty Point Entry", "MCP OAuth Grant",
 	"Meal Plan", "Menu Item", "Menu Modifier Group", "Menu Modifier Option", "Night Audit Log", "Night Audit Run", "Outbound Webhook",

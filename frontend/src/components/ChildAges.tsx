@@ -72,10 +72,13 @@ export default function ChildAges({
   ages,
   onChange,
   selectCls,
+  note,
 }: {
   ages: ChildAge[]
   onChange: (ages: ChildAge[]) => void
   selectCls: string
+  /** what a missing age means here; the booking pages need every one */
+  note?: string
 }) {
   const { t } = useT()
   if (!ages.length) return null
@@ -110,7 +113,7 @@ export default function ChildAges({
       </div>
       {missing && (
         <p className="text-xs text-amber-700">
-          {t("Choose each child's age; this determines the price.")}
+          {note ?? t("Choose each child's age; this determines the price.")}
         </p>
       )}
     </div>

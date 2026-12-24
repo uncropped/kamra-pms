@@ -31,6 +31,7 @@ import { useT, t as translate, useUILanguage } from "../lib/i18n"
 import { petChargeBasis } from "../lib/pets"
 import { useCashierAuth } from "../lib/cashierAuth"
 import DepositPanel, { type DepositState } from "./DepositPanel"
+import ChildAges, { agesToSend, sizeAges, type ChildAge } from "./ChildAges"
 import CheckInDialog from "./CheckInDialog"
 import { TurnawayLogger, useDeskFeatures } from "./DeskExtras"
 import TillCard, { useTill } from "./TillCard"
@@ -229,6 +230,10 @@ export function BookingDialog(props: {
   const badSlot = dayUse && (!slot.from || !slot.to || slot.to <= slot.from)
   const [moreOpen, setMoreOpen] = useState(false)
   const [moreRooms, setMoreRooms] = useState<ExtraRoom[]>([])
+  const [typedAges, setChildAges] = useState<ChildAge[]>([])
+  const childAges = sizeAges(typedAges, form.children)
+  // sent once every child has one: a levy by guest age (Kurtaxe) goes by them
+  const childAgesArg = agesToSend(childAges)
   // an enquiry hold keeps the room this many hours (0: the property default)
   const [holdHours, setHoldHours] = useState(0)
   const hours = holdHours || options?.property.desk_hold_hours || 24
@@ -581,6 +586,7 @@ export function BookingDialog(props: {
         over_capacity_charge: extraCharge || undefined,
         pets: form.pets || undefined,
         levy_exempt: form.levy_exempt ? 1 : undefined,
+        child_ages: childAgesArg,
         // the slot prices an Hourly / Block plan: without it the quote showed
         // the plan's minimum hours while the booking was charged the slot
         ...(dayUse && !badSlot
@@ -622,6 +628,7 @@ export function BookingDialog(props: {
     form.over_capacity_guests,
     form.pets,
     form.levy_exempt,
+    JSON.stringify(childAgesArg),
     checkOut,
     // a new day-use slot re-quotes its hours
     dayUse,
@@ -760,6 +767,7 @@ export function BookingDialog(props: {
           voucher_code: form.voucher_code || undefined,
           pets: form.pets || undefined,
           levy_exempt: form.levy_exempt ? 1 : undefined,
+        child_ages: childAgesArg,
           company: form.company || undefined,
           waitlist: 1,
           ...nightPricesParam,
@@ -843,6 +851,7 @@ export function BookingDialog(props: {
         voucher_code: form.voucher_code || undefined,
         pets: form.pets || undefined,
         levy_exempt: form.levy_exempt ? 1 : undefined,
+        child_ages: childAgesArg,
         company: form.company || undefined,
         travel_agent: form.travel_agent || undefined,
         booking_type: form.company ? "Corporate" : undefined,
@@ -940,6 +949,7 @@ export function BookingDialog(props: {
         over_capacity_charge: extraCharge || undefined,
         pets: form.pets || undefined,
         levy_exempt: form.levy_exempt ? 1 : undefined,
+        child_ages: childAgesArg,
         meal_plan: form.meal_plan || undefined,
         rate_plan: form.rate_plan || undefined,
         company: form.company || undefined,
@@ -1807,6 +1817,13 @@ export function BookingDialog(props: {
                     />
                   </Field>
                 </div>
+
+                {options?.property.levy_by_age && form.children > 0 ? (
+                  <ChildAges ages={childAges} onChange={setChildAges} selectCls={inputCls}
+                    note={t("Without every age, the {levy} assumes one and the stay is marked to check.", {
+                      levy: options.property.room_levy_label,
+                    })} />
+                ) : null}
 
                 {!dayUse && !walkIn && (
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -2810,7 +2827,7 @@ export function BookingDialog(props: {
                         </span>
                       </div>
                     )}
-                    {quote.levy_on_extras && (
+                    {(quote.levy_on_extras || (quote.room_levy ?? 0) > 0) && (
                       <div className="flex justify-between text-zinc-600">
                         <span>{quote.levy_label}</span>
                         <span className="tabular-nums">

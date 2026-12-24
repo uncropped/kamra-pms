@@ -44,6 +44,12 @@
   "room_levy_children_exempt",
   "room_levy_child_exempt_age",
   "room_levy_taxable",
+  "room_levy_tax_rate",
+  "guest_age_categories",
+  "unknown_child_category",
+  "beherbergungsabgabe_mode",
+  "cantonal_levy_label",
+  "cantonal_levy_tax_rate",
   "rates_include_levy",
   "levy_room_only",
   "whole_price_follows_dates",
@@ -316,7 +322,7 @@
    "fieldname": "room_levy_basis",
    "fieldtype": "Select",
    "label": "Levy is charged",
-   "options": "Percent of room rate\nPer person per night\nPer night",
+   "options": "Percent of room rate\nPer person per night\nPer night\nBy guest age category",
    "default": "Percent of room rate"
   },
   {
@@ -349,6 +355,46 @@
    "fieldtype": "Check",
    "label": "VAT / tax applies to the levy",
    "default": "1"
+  },
+  {
+   "fieldname": "room_levy_tax_rate",
+   "fieldtype": "Percent",
+   "label": "Tax on the municipal levy (by age)",
+   "default": "0",
+   "description": "Only for a levy by guest age category. 0: a levy passed on to the municipality carries no VAT."
+  },
+  {
+   "fieldname": "guest_age_categories",
+   "fieldtype": "Table",
+   "label": "Guest Age Categories",
+   "options": "Guest Age Category",
+   "description": "Age bands and what each guest pays per night, when the levy is charged by guest age category."
+  },
+  {
+   "fieldname": "unknown_child_category",
+   "fieldtype": "Data",
+   "label": "Charge a child of unknown age as",
+   "description": "Name of one of the categories. Empty: the dearest one below the adults'."
+  },
+  {
+   "fieldname": "beherbergungsabgabe_mode",
+   "fieldtype": "Select",
+   "label": "Cantonal levy",
+   "options": "included_in_room_rate\nseparate_line_item",
+   "default": "included_in_room_rate",
+   "description": "included_in_room_rate: the hotel pays it out of the room price and Kamra only counts it. separate_line_item: the guest is charged it."
+  },
+  {
+   "fieldname": "cantonal_levy_label",
+   "fieldtype": "Data",
+   "label": "Cantonal levy name"
+  },
+  {
+   "fieldname": "cantonal_levy_tax_rate",
+   "fieldtype": "Percent",
+   "label": "Tax on the cantonal levy",
+   "default": "3.8",
+   "description": "When it is its own line on the bill."
   },
   {
    "fieldname": "rates_include_levy",
@@ -848,7 +894,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-04 14:00:00.000000",
+ "modified": "2026-12-24 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Property",

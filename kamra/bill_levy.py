@@ -102,6 +102,7 @@ def levy_totals(folio, prop) -> dict | None:
 def _levy_line(c, prop, bills) -> tuple | None:
 	"""(levy name, percent, what it was charged on) when this line is a levy or
 	a share of one; None for every other line."""
+	from kamra.guest_levies import by_age
 	from kamra.pricing import levy_is_percent
 
 	name = prop.get("room_levy_label") or "Room levy"  # as folio._post_room_levy
@@ -111,6 +112,9 @@ def _levy_line(c, prop, bills) -> tuple | None:
 		if c.get("levy_link"):
 			return name, _percent(head), ("item", _unsplit(rest or text))
 		night = str(c.get("stay_date") or c.posting_date)
+		if by_age(prop):
+			# each line names its own levy: "Kurtaxe Erwachsene × 2"
+			return text.rpartition(" × ")[0] or name, _FIXED, ("room", night)
 		# a later rate change names no percentage: it takes the night's
 		percent = _percent(head) if levy_is_percent(prop) else _FIXED
 		return name, percent, ("room", night)

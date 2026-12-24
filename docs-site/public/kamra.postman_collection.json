@@ -5600,7 +5600,7 @@
         "kamra.api.get_quote"
        ]
       },
-      "description": "Price a stay. With a company and no rate plan, the company's\nnegotiated plan applies - the same plan create_booking stores.\ncheck_in_time / check_out_time price an hourly or block day-use plan.\n\nnight_prices ([{date, price}], a Revenue Manager / Hotel Admin only)\nprices those nights at the typed figure - tax included when the\nproperty's rates include tax - and the rest at the rate card. A voucher,\nrate plan, long-stay discount or holiday package with typed nights is\nrefused.",
+      "description": "Price a stay. With a company and no rate plan, the company's\nnegotiated plan applies - the same plan create_booking stores.\ncheck_in_time / check_out_time price an hourly or block day-use plan.\n\nnight_prices ([{date, price}], a Revenue Manager / Hotel Admin only)\nprices those nights at the typed figure - tax included when the\nproperty's rates include tax - and the rest at the rate card. A voucher,\nrate plan, long-stay discount or holiday package with typed nights is\nrefused.\n\nchild_ages (a list, or \"3,8,13\": one per child) prices a levy charged by\nguest age, and leaves out children at or under the room type's free age.",
       "body": {
        "mode": "raw",
        "raw": "{\n  \"property\": \"Your Property\",\n  \"room_type\": \"Your Property-DLX\",\n  \"check_in_date\": \"2026-08-01\",\n  \"check_out_date\": \"2026-08-03\",\n  \"adults\": 2,\n  \"children\": 0,\n  \"over_capacity_charge\": 0,\n  \"pets\": 0,\n  \"levy_exempt\": 0,\n  \"override_package\": 0\n}",
@@ -22498,6 +22498,71 @@
       "body": {
        "mode": "raw",
        "raw": "{\n  \"property\": \"Your Property\",\n  \"module\": \"<module>\",\n  \"enabled\": \"<enabled>\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     }
+    },
+    {
+     "name": "copy_settings_groups",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "Authorization",
+        "value": "token {{api_key}}:{{api_secret}}"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/method/kamra.settings.copy_settings_groups",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "method",
+        "kamra.settings.copy_settings_groups"
+       ]
+      },
+      "description": "The groups and fields copy_property_settings may copy, with labels."
+     }
+    },
+    {
+     "name": "copy_property_settings",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "Authorization",
+        "value": "token {{api_key}}:{{api_secret}}"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/method/kamra.settings.copy_property_settings",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "method",
+        "kamra.settings.copy_property_settings"
+       ]
+      },
+      "description": "Copy allowlisted Property fields (all of them, or `fields`) from\n`source` to each of `targets` (a list, or \"all\" = every property the\nuser may write). dry_run=1 returns, per target, field: old -> new for\nthe fields that would change and writes nothing; dry_run=0 saves each\ntarget through the controller and logs the change.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"source\": \"<source>\",\n  \"targets\": \"<targets>\",\n  \"dry_run\": 1\n}",
        "options": {
         "raw": {
          "language": "json"

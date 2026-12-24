@@ -123,6 +123,8 @@
   "tax_exempt_reason",
   "exempt_tax_amount",
   "infants",
+  "child_ages",
+  "ages_need_check",
   "cb_extras",
   "valet_parking",
   "early_checkin",
@@ -1007,6 +1009,21 @@
    "label": "Infants"
   },
   {
+   "fieldname": "child_ages",
+   "fieldtype": "Data",
+   "label": "Ages of the Children",
+   "description": "On arrival, e.g. 4, 8, 13. A levy by age reads these until the guest list gives the ages."
+  },
+  {
+   "fieldname": "ages_need_check",
+   "fieldtype": "Check",
+   "label": "Child Ages to Check",
+   "default": "0",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "A child's age is missing, so the levy assumes the property's fallback category."
+  },
+  {
    "fieldname": "cb_extras",
    "fieldtype": "Column Break"
   },
@@ -1051,7 +1068,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-24 12:00:00.000000",
+ "modified": "2026-12-24 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Reservation",

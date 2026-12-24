@@ -155,6 +155,7 @@ def _ids(res, guest) -> dict:
 			missing.append(o.full_name)
 		occupants.append({
 			"row": o.name, "full_name": o.full_name, "age": age,
+			"date_of_birth": str(o.get("date_of_birth") or "") or None,
 			"guest_stated_age": o.get("guest_stated_age") or None,
 			"gender": o.gender, "nationality": o.nationality, "id_type": o.id_type,
 			"id_number": _mask(o.id_number), "has_id": has, "exempt": exempt,
@@ -666,6 +667,7 @@ def _flow_payload(res, steps, ctx, guest) -> dict:
 			"check_in_date": str(res.check_in_date),
 			"check_out_date": str(res.check_out_date),
 			"nights": res.nights, "adults": res.adults, "children": res.children,
+			"child_ages": res.get("child_ages"), "ages_need_check": cint(res.get("ages_need_check")),
 			"vip": cint(guest.get("vip")) if guest else 0,
 			"source": res.source, "special_requests": res.get("special_requests") or "",
 			"checked_in_by": res.get("checked_in_by"),

@@ -90,6 +90,29 @@ def services_tax_rate(pack, property: str | None) -> float:
 	return float(pack.fnb_tax_rate(property))
 
 
+def meal_plan_tax_rate(pack, property: str | None, code: str | None) -> float:
+	"""The tax on a meal plan billed with a stay: the F&B rate, unless the pack
+	taxes some plans with the room (meal_plan_tax_rate, e.g. Swiss breakfast)."""
+	fn = getattr(pack, "meal_plan_tax_rate", None)
+	return float(fn(property, code) if fn else pack.fnb_tax_rate(property))
+
+
+def charge_tax_rate(pack, property: str, charge_type: str, description: str,
+                    is_alcohol, provided, has_stay: bool) -> float | None:
+	"""The rate the country fixes for a posted charge, for a pack with its own
+	rules (charge_tax_rate); None leaves it to api._resolve_charge_gst."""
+	fn = getattr(pack, "charge_tax_rate", None)
+	return fn(property, charge_type, description, is_alcohol, provided,
+	          has_stay) if fn else None
+
+
+def valid_tax_id(pack, value: str) -> str:
+	"""The property's own tax number, checked and written the country's way by
+	a pack that knows how (validate_tax_id); as typed otherwise."""
+	fn = getattr(pack, "validate_tax_id", None)
+	return fn(value) if fn and value else value
+
+
 def store_id_number(pack, id_type: str | None, value: str | None) -> str | None:
 	"""How a guest's ID number is kept. Core treats every ID as a plain card
 	and keeps what was typed; a pack can hold a national ID differently

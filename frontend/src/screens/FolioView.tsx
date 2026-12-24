@@ -197,10 +197,15 @@ interface InvoiceData {
     lines: number
     service_code: string | null
   }[]
+  /** levies by guest age (Kurtaxe), apart from the hotel's own sales */
+  guest_levies?: {
+    label: string; rate: number; tax_rate: number; guest_nights: number; amount: number; tax: number
+  }[]
   tax_summary: {
     rate: number
     taxable: number
     total_tax: number
+    gross?: number
     parts: { label: string; rate: number; amount: number }[]
   }[]
 }
@@ -1479,11 +1484,32 @@ export default function FolioView() {
                           .map((x) => `${x.label} @ ${x.rate}% ${cur()}${inr(x.amount)}`)
                           .join(" · ")}
                       </td>
+                      {"gross" in r && r.gross !== undefined && (
+                        <td className="py-1.5 pl-3 text-right">
+                          {t("total {cur}{amount}", { cur: cur(), amount: inr(r.gross) })}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>}{levyTotals && <LevyNote levy={levyTotals} />}</div>
+            </div>}{!!data.guest_levies?.length && (
+              <table className="mt-3 w-full text-xs">
+                <tbody>
+                  {data.guest_levies.map((l) => (
+                    <tr key={`${l.label}-${l.rate}-${l.tax_rate}`}>
+                      <td className="py-1.5 pr-3">{l.label} ({l.tax_rate}%)</td>
+                      <td className="py-1.5 pr-3 text-right text-zinc-500">
+                        {t("{n} guest nights × {cur}{amount}", {
+                          n: l.guest_nights, cur: cur(), amount: inr(l.rate),
+                        })}
+                      </td>
+                      <td className="py-1.5 text-right">{cur()}{inr(l.amount + l.tax)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}{levyTotals && <LevyNote levy={levyTotals} />}</div>
             <div className="space-y-1.5 text-sm sm:text-right">
               {!combined && (
                 <p className="text-zinc-500">
