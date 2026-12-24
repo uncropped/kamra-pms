@@ -431,6 +431,53 @@ class TestCorrections(SwissTestCase):
 		res = self.finish(res)
 		self.assertEqual(self.owed(res), 9.40 + 2 * 14.10)
 
+	def test_a_typed_night_price_follows_the_ages_too(self):
+		for age, owed in ((4, 28.20), (16, 42.30)):
+			with self.subTest(age=age):
+				res = self.stay(3, post=False, adults=2, children=1, auto_price=0,
+				                night_rates=[{"stay_date": d(1), "hand_price": 200, "rate": 200}])
+				self.assertAlmostEqual(res.amount_after_tax, 700 + 35.25, 2)
+				folio_mod.open_folio(res)
+				folio_mod.post_room_night(res, d(0))
+				price = frappe.db.get_value("Room Type", self.rt, "base_price")
+				frappe.db.set_value("Room Type", self.rt, "base_price", 999)
+				frappe.clear_document_cache("Room Type", self.rt)
+				gl.confirm_child_ages(res.name, [age])
+				frappe.db.set_value("Room Type", self.rt, "base_price", price)
+				frappe.clear_document_cache("Room Type", self.rt)
+				res = self.finish(res)
+				self.assertAlmostEqual(res.amount_after_tax, 700 + owed, 2)
+				self.assertEqual(self.owed(res), owed)
+
+	def test_a_teenager_who_joins_was_not_there_before(self):
+		res = self.part(child_ages="8")
+		res = frappe.get_doc("Reservation", res.name)
+		res.update({"adults": 3, "child_ages": "8,13"})
+		res.save()
+		self.assertEqual(self.owed(res), 11.75)
+		self.finish(res)
+
+	def test_an_exemption_lifted_after_a_guest_joined(self):
+		from kamra.api import set_levy_exempt
+		res = self.part(children=0)
+		set_levy_exempt(res.name, 1, "asked")
+		res = frappe.get_doc("Reservation", res.name)
+		res.adults = 3
+		res.save()
+		set_levy_exempt(res.name, 0, "not exempt after all")
+		self.assertEqual(self.owed(res), 9.40)
+		self.finish(res)
+
+	def test_cancelling_an_invoice_corrects_its_nights(self):
+		res = self.part()
+		folio = frappe.get_doc("Folio", {"reservation": res.name})
+		frappe.db.set_value("Folio", folio.name, {"status": "Closed", "invoice_number": "UT-SW-1"})
+		frappe.db.set_value("Reservation", res.name, "status", "Checked In")
+		gl.confirm_child_ages(res.name, [4])
+		self.assertEqual(self.owed(res), 11.75)
+		folio_mod.cancel_invoice(folio.name, "wrong ages")
+		self.assertEqual(self.owed(res), 9.40)
+
 	def test_a_reopened_invoice_can_be_corrected(self):
 		res = self.part()
 		folio = frappe.db.get_value("Folio", {"reservation": res.name})

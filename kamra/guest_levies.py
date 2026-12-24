@@ -314,12 +314,18 @@ def post_night(folios, reservation, date) -> None:
 		return  # day use: nobody stays the night
 	if any(not r.voided for r in _levy_rows(reservation.name).get(str(getdate(date)), [])):
 		return  # charged, or charged again after a correction
-	bands = night_bands(prop, stay_party(reservation), date, night,
+	heads, before = _heads(reservation), _night_rows(reservation.name).get(str(getdate(date)))
+	if before:
+		# charged once already (the room line was voided, or the stay was
+		# exempt): the guests and the tariff of that night
+		prop = frappe._dict(json.loads(before[0].tariff))
+		heads = prop.pop("heads")
+	bands = night_bands(prop, heads["guests"], date, night,
 	                    cint(reservation.get("levy_exempt")))
 	for line in night_lines(prop, bands):
 		_append_charge(folios, reservation, "Room Levy", _charge(reservation, line, date))
 	if not isinstance(folios, ProjectedFolios):
-		_record(reservation, prop, date, bands)
+		_record(reservation, prop, date, bands, heads)
 
 
 _TARIFF_FIELDS = ("room_levy_label", "room_levy_tax_rate", "room_levy_max_nights",
@@ -337,9 +343,9 @@ def _tariff_snapshot(prop, date, heads) -> str:
 			for r in tariff_on(prop, date)]})
 
 
-def _record(reservation, prop, date, bands, heads=None) -> None:
+def _record(reservation, prop, date, bands, heads) -> None:
 	frappe.db.delete("Guest Levy Night", {"reservation": reservation.name, "stay_date": date})
-	tariff = _tariff_snapshot(prop, date, heads or _heads(reservation))
+	tariff = _tariff_snapshot(prop, date, heads)
 	for b in bands:
 		frappe.get_doc({
 			"doctype": "Guest Levy Night", "property": reservation.property,
@@ -401,7 +407,11 @@ def _corrections(reservation) -> tuple[list[dict], list[str]]:
 		tariff = frappe._dict(json.loads(was[0].tariff))
 		heads = tariff.pop("heads")
 		guests = heads["guests"]
-		if heads["children"] == cint(reservation.children):
+		# more ages than children: teenagers sold as adults. One who came with
+		# a later adult was not there that night
+		teens = max(len(ages) - cint(reservation.children), 0)
+		if heads["children"] == cint(reservation.children) and (
+				not teens or heads["adults"] == cint(reservation.adults)):
 			guests = party(heads["adults"], heads["children"], ages, reservation.get("infants"))
 		was_exempt = any(cint(r.exempt) for r in was)
 		if guests == heads["guests"] and was_exempt == bool(exempt):
@@ -469,9 +479,20 @@ def _line_changes(change: dict, lines: list) -> bool:
 	return True
 
 
-def correction_money(reservation) -> tuple[float, float]:
-	"""(before tax, tax) the corrections to charged nights add to the stay."""
-	changes, _invoiced = _corrections(reservation)
+def correct_reopened(folio) -> None:
+	"""An invoice was cancelled: ages corrected while it stood reach its nights
+	now, so the desk sees the balance to settle, not after check-out."""
+	stays = {folio.get("reservation")} | {c.get("reservation") for c in folio.get("charges") or []}
+	for name in sorted(filter(None, stays)):
+		res = frappe.get_doc("Reservation", name)
+		if res.status == "Checked In" and _corrections(res)[0]:
+			res.save(ignore_permissions=True)
+
+
+def correction_money(reservation, nights=None) -> tuple[float, float]:
+	"""(before tax, tax) the corrections to charged nights (or to `nights` of
+	them) add to the stay."""
+	changes = [c for c in _corrections(reservation)[0] if nights is None or c["night"] in nights]
 	return (sum(c["money"][0] for c in changes), sum(c["money"][1] for c in changes))
 
 

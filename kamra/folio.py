@@ -2123,6 +2123,8 @@ def cancel_invoice(folio_name: str, reason: str) -> dict:
 	from kamra import localization as loc
 	loc.on_invoice_cancelled(loc.pack_for(folio.property), folio.name, old,
 	                         reason.strip())
+	from kamra.guest_levies import correct_reopened
+	correct_reopened(folio)
 	return {"cancelled": old, "folio": folio.name}
 
 

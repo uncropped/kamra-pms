@@ -832,7 +832,11 @@ class Reservation(Document):
 			return  # priced by hand as a whole (OTA total, desk amount)
 		inputs = self.quote_inputs()
 		key = self.rate_lock_key_for(inputs)
-		if self.get("rate_lock_key") == key:
+		only_ages = self.only_ages_changed(inputs)
+		if only_ages or self.get("rate_lock_key") == key:
+			if only_ages:
+				self.keep_sold_price(key)
+			self.follow_guest_ages()
 			return
 		if not inputs.get("night_prices"):
 			if self.is_new():
@@ -1139,10 +1143,7 @@ class Reservation(Document):
 				     or self.only_ages_changed(inputs))
 				and not self.has_value_changed("auto_price")):
 			if self.only_ages_changed(inputs):
-				# sold at this price, whoever turned out young
-				if self.get_doc_before_save().keeps_moved_price():
-					self.price_kept_for = self.sold_as_key()
-				self.rate_lock_key = key
+				self.keep_sold_price(key)
 			self.follow_guest_ages()
 			self._apply_commission()
 			return
@@ -1154,6 +1155,12 @@ class Reservation(Document):
 				self.is_new() or self.has_value_changed("voucher")),
 		)
 		self.apply_quote(q, key)
+
+	def keep_sold_price(self, key):
+		"""Sold at this price, whoever turned out young."""
+		if self.get_doc_before_save().keeps_moved_price():
+			self.price_kept_for = self.sold_as_key()
+		self.rate_lock_key = key
 
 	def only_ages_changed(self, inputs: dict) -> bool:
 		"""Where the levy goes by guest age, ages are asked for its sake, often
@@ -1230,8 +1237,9 @@ class Reservation(Document):
 				flt(self.amount_before_tax) + flt(self.tax_amount), 2))
 		if not self.is_new():
 			# held above as the bill has them; on_update corrects their ages
+			from kamra.folio import charged_nights
 			from kamra.guest_levies import correction_money
-			self.add_levy_money(*correction_money(self))
+			self.add_levy_money(*correction_money(self, charged_nights(self.name)))
 		self.rate_lock_key = key
 		self._apply_commission()
 
