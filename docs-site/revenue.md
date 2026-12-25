@@ -241,7 +241,11 @@ A season moves the nightly price between two dates.
    Friday.
 6. Optional: **Minimum nights** (shortest stay on these dates) and
    **Non-refundable** (a stay touching these dates can't be cancelled
-   free of charge).
+   free of charge). For a softer rule, set **Free cancellation until
+   (days before)**, for example 30 at Christmas, and **Fee after that**:
+   first night or full stay. `0` keeps the property's usual deadline. A
+   season can only make the deadline earlier, never later, and a stay that
+   crosses seasons follows the longest one.
 7. Optional: **Advance % at booking**: the advance a booking on these
    dates owes, for example 100 over New Year and 25 in the monsoon. `0`
    keeps the property's usual **Deposit expected at booking**. A stay that
@@ -602,7 +606,8 @@ this year, for the same dates one year back, and the change in percent.
   a busy night can still sell above it. A night with a price [typed in the
   Rate calendar](#price-nights-in-the-rate-calendar) is the exception: no
   demand premium is added to it.
-- **Minimum nights** and **Non-refundable** on a season apply to any stay
+- **Minimum nights**, **Non-refundable** and the cancellation deadline on a
+  season apply to any stay
   that touches those dates, not only stays inside them.
 - A voucher can't discount more than the room and meal total. It doesn't
   discount cleaning, pet or levy lines.

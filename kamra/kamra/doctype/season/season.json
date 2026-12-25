@@ -22,6 +22,8 @@
   "priority",
   "minimum_nights",
   "non_refundable",
+  "free_cancel_days",
+  "late_cancel_fee",
   "full_payment",
   "advance_percent",
   "no_small_group",
@@ -126,6 +128,21 @@
   },
   {
    "default": "0",
+   "fieldname": "free_cancel_days",
+   "fieldtype": "Int",
+   "label": "Free cancellation until (days before)",
+   "non_negative": 1,
+   "description": "A stay touching these dates is free to cancel only until this many days before arrival, for example 30 at New Year. 0 = the property's usual deadline. It can only make the deadline earlier; a stay crossing seasons follows the longest one."
+  },
+  {
+   "fieldname": "late_cancel_fee",
+   "fieldtype": "Select",
+   "label": "Fee after that",
+   "options": "\nFirst Night\nFull Stay",
+   "description": "What a cancellation after this season's deadline costs. Empty = the property's usual cancellation fee."
+  },
+  {
+   "default": "0",
    "fieldname": "full_payment",
    "fieldtype": "Check",
    "label": "Full Payment On Booking",
@@ -167,7 +184,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-19 16:30:00.000000",
+ "modified": "2026-12-25 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Season",

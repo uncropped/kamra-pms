@@ -23,6 +23,11 @@ class Season(Document):
 		if pct and not 25 <= pct <= 100:
 			frappe.throw(_("Advance % at booking is between 25 and 100. Leave it "
 			               "empty to use the property's usual deposit."))
+		if not 0 <= int(self.get("free_cancel_days") or 0) <= 365:
+			frappe.throw(_("Free cancellation until is between 0 and 365 days before arrival."))
+		if self.get("late_cancel_fee") and not int(self.get("free_cancel_days") or 0):
+			frappe.throw(_("Set how many days before arrival cancelling stays free, "
+			               "or leave the fee after that empty."))
 		if self.get("rate_plan"):
 			plan = frappe.db.get_value("Rate Plan", self.rate_plan, ["property", "own_prices"], as_dict=True)
 			if not plan or plan.property != self.property or not plan.own_prices:

@@ -12,7 +12,7 @@ from functools import wraps
 import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
-from frappe.utils import cint, date_diff, flt
+from frappe.utils import cint, date_diff, flt, nowdate
 
 from kamra.authz import act_as
 from kamra.guest_levies import party as levy_party
@@ -123,9 +123,18 @@ def _property_payload(prop) -> dict:
 		"free_cancel_days": int(prop.get("free_cancel_days") or 0),
 		"cancellation_fee": prop.get("cancellation_fee") or "None",
 		"has_cancellation_tiers": bool(prop.get("cancellation_tiers")),
+		"has_peak_cancellation": _has_peak_cancellation(prop.get("name")),
 		"booking_mode": prop.get("booking_mode") or "Instant",
 		"property_kind": prop.get("property_kind") or "Hotel",
 	}
+
+
+def _has_peak_cancellation(property: str) -> bool:
+	"""Some coming dates have stricter cancellation terms than the property's."""
+	return bool(frappe.get_all(
+		"Season",
+		filters={"property": property, "disabled": 0, "end_date": (">=", nowdate())},
+		or_filters={"non_refundable": 1, "free_cancel_days": (">", 0)}, limit=1))
 
 
 def _build_locations(prop, room_types: list[dict]) -> list[dict]:

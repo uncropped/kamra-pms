@@ -6840,6 +6840,33 @@ def cancellation_tier_for(property: str, days_before: int) -> dict | None:
 	        "charge_pct": float(last.charge_pct or 0), "label": last.label}
 
 
+def cancellation_rule(property: str, days_before: int, rules: dict,
+                      policy: dict) -> tuple[str, dict | None]:
+	"""(fee basis, tier) for a cancellation this many days before arrival;
+	the basis is "None" while cancelling is free.
+
+	The property's own rule (tiers, else the single window) comes first. A
+	season with an earlier deadline (`rules` from stay_season_rules) then
+	charges its fee where the property would still be free, and the full stay
+	when it says so. It never makes a cancellation cheaper."""
+	tier = cancellation_tier_for(property, days_before)
+	if tier:
+		basis = f"{tier['charge_pct']:g}% of stay" if tier["charge_pct"] > 0 else "None"
+	else:
+		basis = policy.get("cancellation_fee") or "None"
+		if days_before >= int(policy.get("free_cancel_days") or 0):
+			basis = "None"
+	deadline = int(rules.get("free_cancel_days") or 0)
+	if deadline and days_before < deadline:
+		fee = rules.get("late_cancel_fee") or policy.get("cancellation_fee") or ""
+		if fee == "Full Stay":
+			return fee, None
+		if basis == "None":
+			# a deadline always means something, even where the usual fee is none
+			return "First Night", None
+	return basis, tier
+
+
 def _cancellation_terms(res):
 	"""Policy + fee estimate for a reservation, before anyone commits."""
 	from frappe.utils import date_diff
@@ -6869,28 +6896,29 @@ def _cancellation_terms(res):
 			"estimated_fee": percent_fee(res, 100),
 		}
 
-	tier = cancellation_tier_for(res.property, days_before)
+	basis, tier = cancellation_rule(res.property, days_before, rules, policy)
+	usual = int(policy.free_cancel_days or 0)
+	terms = {
+		"days_before_arrival": days_before,
+		"free_cancel_days": max(usual, rules["free_cancel_days"]),
+		"cancel_season": rules["cancel_season"] if rules["free_cancel_days"] > usual else None,
+	}
 	if tier:
 		pct = tier["charge_pct"]
 		return {
-			"days_before_arrival": days_before,
-			"free_cancel_days": int(policy.free_cancel_days or 0),
+			**terms,
 			"inside_window": pct > 0,
 			"fee_basis": f"{pct:g}% of stay",
 			"tier": tier,
 			"estimated_fee": percent_fee(res, pct) if pct else 0.0,
 		}
-
-	inside_window = days_before < int(policy.free_cancel_days or 0)
-	basis = policy.cancellation_fee or "None"
-	fee = policy_fee(res, basis) if inside_window and basis != "None" else 0.0
+	charged = basis != "None"
 	return {
-		"days_before_arrival": days_before,
-		"free_cancel_days": int(policy.free_cancel_days or 0),
-		"inside_window": inside_window,
-		"fee_basis": basis,
+		**terms,
+		"inside_window": charged or days_before < usual,
+		"fee_basis": basis if charged else policy.cancellation_fee or "None",
 		"tier": None,
-		"estimated_fee": fee,
+		"estimated_fee": policy_fee(res, basis) if charged else 0.0,
 	}
 
 
@@ -9634,18 +9662,15 @@ def cancellation_outlook(property: str, room_type: str, check_in_date: str,
 		        "non_refundable_season": rules["season"]
 		        or "Non-refundable dates"}
 
+	policy = frappe.db.get_value(
+		"Property", property, ["free_cancel_days", "cancellation_fee"],
+		as_dict=True)
+
 	def charge(d: int) -> tuple[bool, str]:
 		"""(charged?, basis) for a cancellation d days before arrival -
-		the branch _cancellation_terms takes."""
-		tier = cancellation_tier_for(property, d)
-		if tier:
-			return tier["charge_pct"] > 0, f"{tier['charge_pct']:g}% of stay"
-		policy = frappe.db.get_value(
-			"Property", property, ["free_cancel_days", "cancellation_fee"],
-			as_dict=True)
-		basis = policy.cancellation_fee or "None"
-		inside = d < int(policy.free_cancel_days or 0)
-		return inside and basis != "None", basis
+		the rule _cancellation_terms applies."""
+		basis, _tier = cancellation_rule(property, d, rules, policy)
+		return basis != "None", basis
 
 	charged_now, basis_now = charge(days_now)
 	if charged_now:
@@ -9654,16 +9679,16 @@ def cancellation_outlook(property: str, room_type: str, check_in_date: str,
 		        "non_refundable_season": None}
 
 	# free today: walk towards arrival to the first day that costs. Charges
-	# only change where a tier band starts or where the free window ends,
-	# so those are the only days worth asking about.
-	free_days = int(frappe.db.get_value(
-		"Property", property, "free_cancel_days") or 0)
+	# only change where a tier band starts or where a free window (the
+	# property's or a season's) ends, so only those days are worth asking about.
+	free_days = int(policy.free_cancel_days or 0)
 	tiers = frappe.get_all(
 		"Cancellation Tier",
 		filters={"parenttype": "Property", "parentfield": "cancellation_tiers",
 		         "parent": property},
 		pluck="days_before")
-	edges = {int(t or 0) - 1 for t in tiers} | {free_days - 1, -1}
+	edges = {int(t or 0) - 1 for t in tiers} | {
+		free_days - 1, rules["free_cancel_days"] - 1, -1}
 	for d in sorted((e for e in edges if e < days_now), reverse=True):
 		charged, basis = charge(d)
 		if charged:

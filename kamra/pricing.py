@@ -1071,7 +1071,8 @@ def stay_season_rules(property: str, check_in, check_out,
 	holiday package's minimum stay; its payment terms still apply.
 
 	Returns the longest minimum stay any covered night asks for, whether any
-	of them is non-refundable or wants full payment on booking, whether one
+	of them is non-refundable or wants full payment on booking, the earliest
+	free-cancellation deadline and the dearest fee after it, whether one
 	switches the small-group rate off, and the holiday the stay touches.
 	"""
 	nights = max(1, int(date_diff(check_out, check_in) or 0))
@@ -1083,11 +1084,13 @@ def stay_season_rules(property: str, check_in, check_out,
 		         "room_type": ("in", [room_type, "", None])},
 		fields=["season_name", "start_date", "end_date", "days_of_week",
 		        "minimum_nights", "non_refundable", "full_payment",
-		        "no_small_group", "is_holiday", "advance_percent"])
+		        "no_small_group", "is_holiday", "advance_percent",
+		        "free_cancel_days", "late_cancel_fee"])
 	min_nights, non_refundable, named = 0, False, None
 	advance_pct, advance_season = 0.0, None
 	full_payment = no_small_group = False
 	holiday = None
+	cancel_days, cancel_fee, cancel_season = 0, "", None
 	for i in range(nights):
 		date = add_days(check_in, i)
 		day_abbr = getdate(date).strftime("%a").lower()
@@ -1100,6 +1103,11 @@ def stay_season_rules(property: str, check_in, check_out,
 				min_nights, named = int(s.minimum_nights), s.season_name
 			if s.non_refundable:
 				non_refundable = True
+			if int(s.free_cancel_days or 0) > 0:
+				if int(s.free_cancel_days) > cancel_days:
+					cancel_days, cancel_season = int(s.free_cancel_days), s.season_name
+				if s.late_cancel_fee and cancel_fee != "Full Stay":
+					cancel_fee = s.late_cancel_fee
 			full_payment = full_payment or bool(s.full_payment)
 			if float(s.advance_percent or 0) > advance_pct:
 				advance_pct = float(s.advance_percent)
@@ -1125,6 +1133,8 @@ def stay_season_rules(property: str, check_in, check_out,
 	        "no_small_group": no_small_group, "is_holiday": bool(holiday),
 	        "holiday": holiday, "advance_percent": advance_pct,
 	        "advance_season": advance_season,
+	        "free_cancel_days": cancel_days, "late_cancel_fee": cancel_fee,
+	        "cancel_season": cancel_season,
 	        "package": pkg.package_name if pkg else None}
 
 
@@ -2136,7 +2146,8 @@ def quote(
 		# can say why a stay needs two nights or full payment
 		"stay_rules": {k: stay_rules[k] for k in (
 			"minimum_nights", "season", "non_refundable", "full_payment",
-			"is_holiday", "holiday", "advance_percent", "advance_season")},
+			"is_holiday", "holiday", "advance_percent", "advance_season",
+			"free_cancel_days", "late_cancel_fee", "cancel_season")},
 		"is_holiday": stay_rules["is_holiday"],
 		"quoted_at": str(now_datetime()),
 		# the desk books inside a cut-off or past the max advance with this warning

@@ -7946,5 +7946,10 @@
   "Tax on the cantonal levy": "MWST auf der Kantonsabgabe",
   "By guest age category": "Nach Alterskategorie",
   "included_in_room_rate": "Im Zimmerpreis enthalten",
-  "separate_line_item": "Eigene Rechnungszeile"
+  "separate_line_item": "Eigene Rechnungszeile",
+  "Free cancellation until (days before)": "Kostenlose Stornierung bis (Tage vorher)",
+  "Earlier deadline for these dates, for example 30 at New Year. 0 = the hotel's usual deadline": "Frühere Frist für diese Daten, zum Beispiel 30 über Neujahr. 0 = die übliche Frist des Hotels",
+  "Fee after that": "Gebühr danach",
+  "Charged when cancelled after this deadline. Blank = the hotel's usual fee": "Wird bei Stornierung nach dieser Frist berechnet. Leer = die übliche Gebühr des Hotels",
+  "Stricter terms apply on some dates.": "An einzelnen Daten gelten strengere Bedingungen."
 }

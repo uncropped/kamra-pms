@@ -184,6 +184,8 @@ export const seasonsConfig: ScreenConfig = {
     { field: "priority", label: "Priority", type: "int" },
     { field: "minimum_nights", label: "Minimum nights", type: "int", hint: "Shortest stay allowed on these dates. 0 = no minimum" },
     { field: "non_refundable", label: "Non-refundable", type: "check", hint: "A stay touching these dates cannot be cancelled free of charge" },
+    { field: "free_cancel_days", label: "Free cancellation until (days before)", type: "int", hint: "Earlier deadline for these dates, for example 30 at New Year. 0 = the hotel's usual deadline" },
+    { field: "late_cancel_fee", label: "Fee after that", type: "select", options: ["", "First Night", "Full Stay"], hint: "Charged when cancelled after this deadline. Blank = the hotel's usual fee" },
     { field: "full_payment", label: "Full payment on booking", type: "check", hint: "Online bookings on these dates pay the whole amount, not the usual advance" },
     { field: "advance_percent", label: "Advance % at booking", type: "float", hint: "Advance a booking on these dates owes (25, 50, 100). 0 = the property's usual deposit %. A stay crossing seasons owes the highest" },
     { field: "no_small_group", label: "No small-group rate", type: "check", hint: "Small parties pay the house rate on these dates, as on a weekend" },
