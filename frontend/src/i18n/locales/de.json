@@ -7951,5 +7951,20 @@
   "Earlier deadline for these dates, for example 30 at New Year. 0 = the hotel's usual deadline": "Frühere Frist für diese Daten, zum Beispiel 30 über Neujahr. 0 = die übliche Frist des Hotels",
   "Fee after that": "Gebühr danach",
   "Charged when cancelled after this deadline. Blank = the hotel's usual fee": "Wird bei Stornierung nach dieser Frist berechnet. Leer = die übliche Gebühr des Hotels",
-  "Stricter terms apply on some dates.": "An einzelnen Daten gelten strengere Bedingungen."
+  "Stricter terms apply on some dates.": "An einzelnen Daten gelten strengere Bedingungen.",
+  "Lodging levy paid out of the room price": "Beherbergungsabgabe aus dem Zimmerpreis",
+  "Counted from the guest nights. Don't also enter the authority's bill as a supplier bill.": "Aus den Logiernächten berechnet. Erfassen Sie die Rechnung der Behörde nicht zusätzlich als Lieferantenrechnung.",
+  "Guest levies": "Gästeabgaben",
+  "Guest levies due to the municipality since {v1}": "Der Gemeinde geschuldete Kurtaxen seit {v1}",
+  "Lodging levy due to the canton since {v1}": "Dem Kanton geschuldete Beherbergungsabgabe seit {v1}",
+  "{v0} by rate": "{v0} nach Satz",
+  "Before tax": "Vor Steuern",
+  "Guest nights by age and what is due to the municipality and the canton, for their declarations.": "Logiernächte nach Alter und die der Gemeinde und dem Kanton geschuldeten Beträge, für die Abrechnungen.",
+  "Children paying": "Zahlende Kinder",
+  "Children free": "Kinder gratis",
+  "No nights posted in this period.": "Keine gebuchten Nächte in diesem Zeitraum.",
+  "This property does not charge its levy by guest age.": "Dieser Betrieb berechnet die Abgabe nicht nach Alter der Gäste.",
+  "Levies charged to guests as their own lines: {amount}": "Den Gästen separat verrechnete Abgaben: {amount}",
+  "{levy}: {amount} is paid out of the room price. Its {tax} is part of the room's, and the profit and loss shows it as a cost.": "{levy}: {amount} wird aus dem Zimmerpreis bezahlt. Die {tax} darauf ist Teil der {tax} auf dem Zimmer; die Erfolgsrechnung zeigt den Betrag als Aufwand.",
+  "Guest nights with an assumed age: {n}. Confirm the ages before you declare.": "Logiernächte mit angenommenem Alter: {n}. Bestätigen Sie das Alter vor der Abrechnung."
 }

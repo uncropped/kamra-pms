@@ -611,3 +611,64 @@ class TestChannex(SwissTestCase):
 		_out, res = self.take({"adults": 2, "children": 1, "infants": 1}, status="modified")
 		self.assertEqual((res.children, res.infants, res.child_ages, res.ages_need_check),
 		                 (2, 1, None, 1))
+
+
+class TestLevyInTheBooks(SwissTestCase):
+	"""Bern's levy inside the room price: the hotel owes it, so the room's VAT
+	covers it, the declaration counts it and the P&L carries it as a cost."""
+
+	def closed_stay(self):
+		from kamra.api import folio_invoice
+		res = self.stay(2, adults=2, children=2, child_ages="8,4", auto_price=1)
+		name = frappe.db.get_value("Folio", {"reservation": res.name})
+		return res, name, folio_invoice(name)
+
+	def test_bill_vat_declaration_and_profit_agree(self):
+		from kamra import books
+		res, _name, inv = self.closed_stay()
+		room = [x for x in inv["lines"] if x["charge_type"] == "Room"]
+		self.assertAlmostEqual(sum(x["amount"] + x["gst_amount"] for x in room), 500, 2)
+		self.assertAlmostEqual(sum(x["gst_amount"] for x in room), 500 * 3.8 / 103.8, 1)
+		# only the municipality's levy stands on the bill, untaxed
+		self.assertEqual({(x["description"].split(" ×")[0], x["gst_rate"]) for x in inv["lines"]
+		                  if x["charge_type"] == "Room Levy"},
+		                 {("Kurtaxe Erwachsene", 0.0), ("Kurtaxe Kinder (6–15)", 0.0)})
+		out = gl.levy_declaration(PROP, d(0), d(1))
+		self.assertEqual((out["totals"]["municipal_due"], out["billed_to_guests"]), (23.50, 23.50))
+		self.assertEqual((out["totals"]["cantonal_due"], out["totals"]["cantonal_in_price"]), (4.0, 4.0))
+		pnl = books.profit_and_loss(PROP, d(0), d(1))
+		rooms = next(r["amount"] for r in pnl["revenue"] if r["key"] == "rooms")
+		self.assertAlmostEqual(rooms, 500 / 1.038, 1)
+		self.assertAlmostEqual(pnl["tax_collected"], 500 - 500 / 1.038, 1)
+		self.assertEqual((pnl["lodging_levy"], pnl["expense_total"]), (4.0, 4.0))
+		self.assertAlmostEqual(pnl["net"], rooms - 4, 2)
+		self.assertAlmostEqual(res.amount_after_tax, 523.50, 2)
+
+	def test_a_levy_the_guest_pays_apart_is_no_cost(self):
+		from kamra import books
+		self.set(beherbergungsabgabe_mode="separate_line_item")
+		self.stay(1)
+		# the way it was charged that night stays, whatever the setting says later
+		self.set(beherbergungsabgabe_mode="included_in_room_rate")
+		self.assertEqual(books.profit_and_loss(PROP, d(0), d(0))["lodging_levy"], 0)
+		self.assertEqual(gl.levy_declaration(PROP, d(0), d(0))["totals"]["cantonal_due"], 2.0)
+
+	def test_balance_sheet_shows_what_is_due(self):
+		from kamra import books
+		self.at(d(1), "kamra.books")
+		self.stay(1)
+		month_start = d(0)[:8] + "01"
+		sheet = books.balance_sheet(PROP, d(0))
+		self.assertEqual(sheet["tax_month_from"], month_start)
+		self.assertEqual(sheet["levies_due_month"], {"municipal": 9.40, "cantonal": 2.0})
+
+	def test_accounting_export_splits_the_rates(self):
+		from kamra.accounting import export_invoices
+		_res, name, _inv = self.closed_stay()
+		frappe.db.set_value("Folio", name, {"status": "Closed", "invoice_number": "UT-LEVY-1",
+		                                    "closed_on": d(2) + " 10:00:00"})
+		row = export_invoices(PROP, d(2), d(2))["rows"][0]
+		rates = {x["rate"]: (x["taxable"], x["total_tax"]) for x in row["lines"]}
+		self.assertEqual(set(rates), {0.0, 3.8})
+		self.assertEqual(rates[0.0], (23.50, 0.0))
+		self.assertAlmostEqual(sum(rates[3.8]), 500, 1)

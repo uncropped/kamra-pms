@@ -17,6 +17,11 @@ Revenue is counted once, the way the night audit report does it:
   or charged to a room
 - banquets from the function (Venue Booking) on its event date
 All figures are before tax.
+
+A lodging levy the hotel owes and pays out of its room price (Bern's
+Beherbergungsabgabe) is in room revenue, so the P&L takes it off again as a
+cost of the nights it belongs to. A levy charged to the guest as its own line
+is neither revenue nor cost.
 """
 
 from __future__ import annotations
@@ -280,7 +285,8 @@ def profit_and_loss(property: str, from_date: str, to_date: str):
 	"""A management P&L for the period, before tax: revenue by department
 	(rooms, food and beverage, banquets, other, less allowances) and
 	expenses (approved supplier bills by category on their bill date, petty
-	cash by category, cash paid out from the tills). Credit notes on
+	cash by category, cash paid out from the tills, the lodging levy paid
+	out of the room price). Credit notes on
 	closed bills count under allowances. Not statutory accounts: payroll, depreciation and anything
 	paid outside Kamra are not in it."""
 	start, end = _dates(from_date, to_date)
@@ -302,8 +308,10 @@ def profit_and_loss(property: str, from_date: str, to_date: str):
 	revenue = [{"key": k, "amount": rev[k]}
 	           for k in ("rooms", "fnb", "banquets", "other", "allowances")]
 	revenue_total = _r(sum(rev.values()))
+	from kamra.guest_levies import levies_due
+	levy_cost = levies_due(property, start, end)["cantonal_in_price"]
 	expense_total = _r(sum(flt(b.amount) for b in bills) + sum(flt(p.amount) for p in petty)
-	                   + flt(paid_out[0]))
+	                   + flt(paid_out[0]) + levy_cost)
 	return {
 		"from_date": str(start), "to_date": str(end),
 		"revenue": revenue, "revenue_total": revenue_total,
@@ -312,6 +320,7 @@ def profit_and_loss(property: str, from_date: str, to_date: str):
 		"petty_cash": [{"category": p.category, "amount": _r(p.amount),
 		                "count": int(p.vouchers)} for p in petty],
 		"paid_outs": {"amount": _r(paid_out[0]), "count": int(paid_out[1])},
+		"lodging_levy": levy_cost,
 		"expense_total": expense_total,
 		"net": _r(revenue_total - expense_total),
 		"tax_collected": tax_collected(property, start, end),
@@ -350,8 +359,8 @@ def balance_sheet(property: str, as_of: str | None = None):
 	"""What is owed to the hotel and what it owes, as of a date (default
 	today): guest ledger and city ledger against advance deposits and
 	supplier bills, plus cash in open tills when the date is today. Tax
-	collected this month is shown for reference, not in the totals: Kamra
-	does not record tax paid to the government. Not a full balance sheet:
+	collected and guest levies due this month are shown for reference, not in
+	the totals: Kamra does not record what was paid to the authorities. Not a full balance sheet:
 	the bank, fixed assets, loans and equity are not in Kamra."""
 	today = getdate(nowdate())
 	d = getdate(as_of) if as_of else today
@@ -371,6 +380,8 @@ def balance_sheet(property: str, as_of: str | None = None):
 		{"key": "payables", "amount": payables_at(property, d)},
 	]
 	month = get_first_day(d)
+	from kamra.guest_levies import levies_due
+	levies = levies_due(property, month, d)
 	assets_total = _r(sum(flt(a["amount"]) for a in assets))
 	liabilities_total = _r(sum(flt(x["amount"]) for x in liabilities))
 	return {
@@ -380,5 +391,6 @@ def balance_sheet(property: str, as_of: str | None = None):
 		"net": _r(assets_total - liabilities_total),
 		"tax_month_from": str(month),
 		"tax_collected_month": tax_collected(property, month, d),
+		"levies_due_month": {"municipal": levies["municipal"], "cantonal": levies["cantonal"]},
 		"tax_on_bills_month": _r(sum(flt(b.tax) for b in _bills_in(property, month, d))),
 	}

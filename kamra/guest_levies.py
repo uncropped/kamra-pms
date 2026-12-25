@@ -665,24 +665,12 @@ def save_levy_tariff(property: str, rows) -> dict:
 
 # --- the declaration ------------------------------------------------------
 
-@frappe.whitelist()
-@require_perm("Folio", "view_folio")
-def levy_declaration(property: str, from_date: str, to_date: str) -> dict:
-	"""Guest nights and levies due for a period, both days included, for the
-	municipality's and the canton's declarations. Counts nights the audit has
-	posted; one whose room charge was voided is left out.
-
-	Heads fall in three groups by what their band pays: adult (the oldest
-	band), child (pays something), free (pays nothing). `due` is what the
-	tariff asks; `billed` is what stands on the guests' bills, so a levy a
-	guest was let off shows as the difference."""
-	from kamra.crs import assert_property_access
-	assert_property_access(property)
-	args = {"property": property, "from": str(getdate(from_date)), "to": str(getdate(to_date))}
-	rows = frappe.db.sql(
+def _nights_due(property: str, from_date, to_date) -> list:
+	"""The Guest Levy Nights that count in a period: posted, room charge not voided."""
+	return frappe.db.sql(
 		"""
 		SELECT n.stay_date, n.guest_group, n.guests, n.ages_assumed, n.exempt,
-		       n.municipal_amount, n.cantonal_amount
+		       n.municipal_amount, n.cantonal_amount, n.cantonal_mode
 		FROM `tabGuest Levy Night` n
 		WHERE n.property = %(property)s AND n.stay_date BETWEEN %(from)s AND %(to)s
 		  AND NOT (
@@ -696,9 +684,43 @@ def levy_declaration(property: str, from_date: str, to_date: str) -> dict:
 		      AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` v
 		                      WHERE v.parent = c.parent AND v.reversal_of = c.name)))
 		ORDER BY n.stay_date, n.from_age
-		""", args, as_dict=True)
+		""", {"property": property, "from": str(getdate(from_date)), "to": str(getdate(to_date))},
+		as_dict=True)
+
+
+def _in_price(row) -> float:
+	"""The canton's part of a night the hotel pays out of its room price."""
+	return flt(row.cantonal_amount) if (row.cantonal_mode or INCLUDED) == INCLUDED else 0.0
+
+
+def levies_due(property: str, from_date, to_date) -> dict:
+	"""For the books: what the period's nights owe the municipality and the
+	canton, and how much of the canton's part is the hotel's own cost."""
+	rows = _nights_due(property, from_date, to_date)
+	return {"municipal": round(sum(flt(r.municipal_amount) for r in rows), 2),
+	        "cantonal": round(sum(flt(r.cantonal_amount) for r in rows), 2),
+	        "cantonal_in_price": round(sum(_in_price(r) for r in rows), 2)}
+
+
+@frappe.whitelist()
+@require_perm("Folio", "view_folio")
+def levy_declaration(property: str, from_date: str, to_date: str) -> dict:
+	"""Guest nights and levies due for a period, both days included, for the
+	municipality's and the canton's declarations. Counts nights the audit has
+	posted; one whose room charge was voided is left out.
+
+	Heads fall in three groups by what their band pays: adult (the oldest
+	band), child (pays something), free (pays nothing). `due` is what the
+	tariff asks; `billed` is what stands on the guests' bills, so a levy a
+	guest was let off shows as the difference. `cantonal_in_price` is the part
+	of the canton's levy paid out of the room price: it is on no bill as a line,
+	its VAT is the room's, and the books carry it as a cost."""
+	from kamra.crs import assert_property_access
+	assert_property_access(property)
+	args = {"property": property, "from": str(getdate(from_date)), "to": str(getdate(to_date))}
+	rows = _nights_due(property, from_date, to_date)
 	empty = {"adult": 0, "child": 0, "free": 0, "exempt_stay": 0, "ages_assumed": 0,
-	         "municipal_due": 0.0, "cantonal_due": 0.0}
+	         "municipal_due": 0.0, "cantonal_due": 0.0, "cantonal_in_price": 0.0}
 	nights: dict = {}
 	for r in rows:
 		day = str(r.stay_date)
@@ -708,6 +730,7 @@ def levy_declaration(property: str, from_date: str, to_date: str) -> dict:
 		slot["ages_assumed"] += cint(r.ages_assumed)
 		slot["municipal_due"] = round(slot["municipal_due"] + flt(r.municipal_amount), 2)
 		slot["cantonal_due"] = round(slot["cantonal_due"] + flt(r.cantonal_amount), 2)
+		slot["cantonal_in_price"] = round(slot["cantonal_in_price"] + _in_price(r), 2)
 	totals = {k: round(sum(n[k] for n in nights.values()), 2) for k in empty}
 	billed = frappe.db.sql(
 		"""
@@ -718,6 +741,9 @@ def levy_declaration(property: str, from_date: str, to_date: str) -> dict:
 		                WHERE o.name = c.reversal_of), c.stay_date, c.posting_date)
 		      BETWEEN %(from)s AND %(to)s
 		""", args)[0][0]
+	prop = frappe.get_cached_doc("Property", property)
 	return {"property": property, "from_date": args["from"], "to_date": args["to"],
+	        "by_age": by_age(prop), "levy_label": prop.get("room_levy_label") or "Room levy",
+	        "cantonal_label": prop.get("cantonal_levy_label") or "Cantonal lodging levy",
 	        "nights": list(nights.values()), "totals": totals,
 	        "billed_to_guests": round(flt(billed), 2)}
