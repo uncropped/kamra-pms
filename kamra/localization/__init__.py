@@ -23,6 +23,9 @@ existing pack keeps working untouched:
 Optional, for a stay long enough to be exempt from room tax (the US
 permanent-resident rule): long_stay_exempt(property, nights) -> bool
 
+Optional: POLICY_FEES_TAXED = False where a no-show or late-cancellation fee
+is damages, not the price of a stay (default: taxed as the room)
+
 Optional country integrations - absent means "not offered in this country",
 and the accessors refuse rather than fall back to another country's:
   PAYMENT_GATEWAYS = [...]; payment_provider(gateway) -> module
@@ -104,6 +107,11 @@ def charge_tax_rate(pack, property: str, charge_type: str, description: str,
 	fn = getattr(pack, "charge_tax_rate", None)
 	return fn(property, charge_type, description, is_alcohol, provided,
 	          has_stay) if fn else None
+
+
+def policy_fees_taxed(property: str) -> bool:
+	"""Does a no-show or cancellation fee carry the room's tax?"""
+	return bool(getattr(pack_for(property), "POLICY_FEES_TAXED", True))
 
 
 def valid_tax_id(pack, value: str) -> str:

@@ -21,6 +21,7 @@ interface Preview {
   fee_basis: string
   fee_amount: number
   fee_total: number
+  fee_taxed: boolean
   one_night_total: number
   balance: number
   paid: number
@@ -106,9 +107,13 @@ export default function NoShowDialog(props: {
   const feeLine = !pre
     ? ""
     : pre.fee === "charge"
-      ? t("No-show fee ({basis}): {amount} with tax, posted to the folio.", {
-          basis: t(pre.fee_basis), amount: fmtMoney(pre.fee_total),
-        })
+      ? pre.fee_taxed
+        ? t("No-show fee ({basis}): {amount} with tax, posted to the folio.", {
+            basis: t(pre.fee_basis), amount: fmtMoney(pre.fee_total),
+          })
+        : t("No-show fee ({basis}): {amount}, no tax due, posted to the folio.", {
+            basis: t(pre.fee_basis), amount: fmtMoney(pre.fee_total),
+          })
       : pre.fee === "waived"
         ? t("No fee: waived for this booking ({why}).", { why: pre.fee_reason })
         : t("No fee: the property's no-show policy charges nothing.")
@@ -172,7 +177,9 @@ export default function NoShowDialog(props: {
               <div role="radiogroup" aria-label={t("Nights")} className="space-y-1.5">
                 {([
                   ["void_all", t("Void all remaining nights")],
-                  ["keep_first", t("Keep the first night ({amount} with tax), void the rest", { amount: fmtMoney(pre.one_night_total) })],
+                  ["keep_first", pre.fee_taxed
+                    ? t("Keep the first night ({amount} with tax), void the rest", { amount: fmtMoney(pre.one_night_total) })
+                    : t("Keep the first night ({amount}), void the rest", { amount: fmtMoney(pre.one_night_total) })],
                 ] as [Nights, string][]).map(([k, label]) => (
                   <label key={k} className="flex items-center gap-2">
                     <input type="radio" name="ns-nights" className="size-4 accent-brand-600"

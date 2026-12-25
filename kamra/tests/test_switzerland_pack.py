@@ -672,3 +672,94 @@ class TestLevyInTheBooks(SwissTestCase):
 		self.assertEqual(set(rates), {0.0, 3.8})
 		self.assertEqual(rates[0.0], (23.50, 0.0))
 		self.assertAlmostEqual(sum(rates[3.8]), 500, 1)
+
+
+class TestFeesWithoutVat(SwissTestCase):
+	"""A no-show or late cancellation is damages: the guest pays the price
+	agreed, without Kurtaxe, and none of it is VAT."""
+
+	def setUp(self):
+		super().setUp()
+		self.set(no_show_charge="Full Stay", no_show_timing="One day later",
+		         waive_no_show_fee_for_ota=1, cancellation_fee="First Night", free_cancel_days=7)
+
+	def bill(self, res):
+		return frappe.get_doc("Folio", {"reservation": res.name, "folio_type": "Guest"})
+
+	def no_show(self, res, **decision):
+		from kamra import no_show
+		pol = no_show.policy(PROP)
+		return folio_mod.apply_no_show(
+			res, pol, frappe._dict(decision) if decision else no_show.fee_decision(res, pol), d(0))
+
+	def assert_untaxed(self, res, total):
+		folio = self.bill(res)
+		self.assertAlmostEqual(folio.grand_total, total, 2)
+		self.assertAlmostEqual(folio.tax_total, 0, 2)
+
+	def test_full_stay_is_the_price_without_kurtaxe_or_vat(self):
+		from kamra.night_audit import no_show_preview
+		res = self.stay(2, post=False, auto_price=1)
+		self.assertAlmostEqual(res.amount_after_tax, 518.80, 2)
+		seen = no_show_preview(res.name)
+		self.assertEqual((seen["fee_amount"], seen["fee_total"], seen["one_night_total"],
+		                  seen["fee_taxed"]), (500, 500, 250, False))
+		self.assertEqual(self.no_show(res)["fee_amount"], 500)
+		self.assert_untaxed(res, 500)
+
+	def test_a_price_typed_by_hand(self):
+		res = self.stay(2, post=False, auto_price=1)
+		for row in res.night_rates:
+			row.hand_price = 200
+		res.save(ignore_permissions=True)
+		nights = sum(r.rate * (1 + r.gst_rate / 100) for r in res.night_rates)
+		self.no_show(res)
+		self.assert_untaxed(res, round(nights, 2))
+
+	def test_one_night_and_first_night_kept(self):
+		for decision in ({"fee": "charge", "basis": "First Night"}, {"fee": "keep_first"}):
+			res = self.stay(2, post=False, auto_price=1)
+			self.no_show(res, **decision)
+			self.assert_untaxed(res, 250)
+
+	def test_a_voucher_counts_once(self):
+		code = frappe.get_doc({"doctype": "Discount Voucher", "property": PROP,
+		                       "voucher_code": "UT-DIREKT", "discount_type": "Percent", "value": 10}).insert(ignore_permissions=True)
+		for opened in (False, True):
+			for decision, total in (({}, 450), ({"fee": "charge", "basis": "First Night"}, 225)):
+				res = self.stay(2, post=False, auto_price=1, voucher=code.name)
+				self.assertAlmostEqual(res.amount_after_tax, 450 + 18.80, 2)
+				if opened:  # a deposit opened the bill, its voucher line already on it
+					folio_mod.open_folio(res)
+				self.no_show(res, **decision)
+				self.assert_untaxed(res, total)
+
+	def test_late_cancellation(self):
+		from kamra.api import _cancellation_terms, _do_cancel
+		self.at(TODAY, "kamra.api")
+		res = self.stay(2, post=False, auto_price=1)
+		self.assertEqual(_cancellation_terms(res)["estimated_fee"], 250)
+		_do_cancel(res)
+		self.assertEqual(res.cancellation_fee, 250)
+		self.assert_untaxed(res, 250)
+
+	def test_money_kept_from_a_no_show_is_untaxed(self):
+		res = self.stay(1, post=False, auto_price=1)
+		folio = self.bill_with_advance(res, 100)
+		self.no_show(res, fee="none")
+		folio_mod.settle_no_show_credit(res.reload() or res, "Keep as forfeited deposit", "agreed")
+		folio.reload()
+		self.assertEqual((folio.balance, folio.tax_total, folio.charges_total), (0, 0, 100))
+
+	def bill_with_advance(self, res, amount):
+		folio = frappe.get_doc("Folio", folio_mod.open_folio(res))
+		folio.append("payments", {"posting_date": d(0), "mode": "Bank Transfer", "amount": amount})
+		folio_mod._recalculate(folio)
+		folio.save(ignore_permissions=True)
+		return folio
+
+	def test_other_countries_keep_the_tax(self):
+		with patch.object(ch, "POLICY_FEES_TAXED", True):
+			res = self.stay(2, post=False, auto_price=1)
+			self.assertEqual(folio_mod.policy_fee(res, "Full Stay"), res.amount_before_tax)
+			self.assertEqual(folio_mod.policy_fee_tax_rate(res), 3.8)
