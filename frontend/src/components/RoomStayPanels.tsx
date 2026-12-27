@@ -11,6 +11,8 @@ import { serverError } from "../lib/resource"
 import { fmtMoney, loadLocale, locale, sellsAlcohol, useLocale } from "../lib/money"
 import { useCashierAuth } from "../lib/cashierAuth"
 import { useT, t as translate } from "../lib/i18n"
+import { useFixedTax } from "../lib/fixedTax"
+import { pickedRate } from "../lib/pickedRate"
 import { cn } from "../lib/utils"
 import { Badge } from "./ui/badge"
 import { Button } from "./ui/button"
@@ -252,9 +254,15 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
     charge_type: "Food & Beverage",
     description: "",
     amount: "",
-    gst_rate: "0",
+    gst_rate: "",
     is_alcohol: false, levy: true,
   })
+  // the server's own rate for this charge, or the one the desk picks ("" until then)
+  const [fixedRate] = useFixedTax([{
+    property: d.room.property, charge_type: charge.charge_type,
+    description: charge.description, is_alcohol: charge.is_alcohol, has_stay: true,
+  }])
+  const taxRate = fixedRate != null ? String(fixedRate) : pickedRate(charge.gst_rate, rates)
   const [pay, setPay] = useState({ folio: "", mode: locale().payment_modes[0] ?? "Cash", amount: "", reference: "", network: "", last4: "" })
   // one key per Collect press: a retry after a lost response replays (#550)
   const [payKey, setPayKey] = useState(newIdempotencyKey)
@@ -438,11 +446,15 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
           <label className="block text-sm text-zinc-600">
             {t("{tax} rate", { tax: loc.tax_label || t("Tax") })}
             <select
-              value={charge.gst_rate}
+              value={taxRate}
+              disabled={fixedRate != null}
               onChange={(e) => setCharge({ ...charge, gst_rate: e.target.value })}
               className={cn(inputCls, "mt-1")}
             >
-              {rates.map((r) => (
+              {taxRate === "" && (
+                <option value="" disabled>{t("Pick {tax} rate", { tax: loc.tax_label || t("Tax") })}</option>
+              )}
+              {Array.from(new Set([...rates, ...(fixedRate != null ? [fixedRate] : [])])).map((r) => (
                 <option key={r} value={String(r)}>
                   {r}%
                 </option>
@@ -476,7 +488,7 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
         </p>
         <Button
           className="min-h-11 px-4"
-          disabled={busy || !(Number(charge.amount) > 0) || !charge.description.trim()}
+          disabled={busy || !(Number(charge.amount) > 0) || !charge.description.trim() || taxRate === ""}
           onClick={() =>
             act(async () => {
               await call("kamra.api.post_stay_charge", {
@@ -484,7 +496,8 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
                 charge_type: charge.charge_type,
                 description: charge.description.trim(),
                 amount: Number(charge.amount),
-                gst_rate: Number(charge.gst_rate),
+                // a set rate that is not in the list is the server's to put on
+                gst_rate: rates.some((r) => String(r) === taxRate) ? Number(taxRate) : rates[0] ?? 0,
                 is_alcohol: charge.is_alcohol ? 1 : 0,
                 levy: charge.levy ? 1 : 0,
               })

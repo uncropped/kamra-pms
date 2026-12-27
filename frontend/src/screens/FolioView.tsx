@@ -10,6 +10,7 @@ import FolioDiscount from "../components/FolioDiscount"
 import { LoyaltyPoints } from "../components/DeskExtras"
 import FolioAddon from "../components/FolioAddon"
 import FolioTabs from "../components/FolioTabs"
+import { useFixedTax } from "../lib/fixedTax"
 import { pickedRate } from "../lib/pickedRate"
 import ChangeCompany from "../components/ChangeCompany"
 import { LevyNote, LevySwitch, LevyTotalLines, RoundingLine, type LevyTotals } from "../components/BillLevyTotal"
@@ -452,15 +453,14 @@ export default function FolioView() {
   }, [])
   // a hotel that charges no tax (its only rate is 0%) gets no tax pickers
   const noTax = rates.length === 1 && Number(rates[0]) === 0
-  // the rate the server will put on this charge when it is food & beverage
-  // (same words and rate as kamra.api._resolve_charge_gst); null = the
-  // picked rate applies
-  const fnbWords = loc.fnb_charge_words ?? []
-  const chargeText = `${charge.charge_type} ${charge.description}`.toLowerCase()
-  const fixedRate: number | null =
-    !charge.is_alcohol && loc.fnb_tax_rate != null && fnbWords.some((w) => chargeText.includes(w))
-      ? Number(loc.fnb_tax_rate)
-      : null
+  // the rate the server puts on this charge whatever is picked (food & drink,
+  // and what the country's law fixes); null = the picked rate applies
+  const [serverRate] = useFixedTax([{
+    property: data?.folio.property, charge_type: charge.charge_type,
+    description: charge.description, is_alcohol: charge.is_alcohol,
+    has_stay: !!data?.stay.reservation,
+  }])
+  const fixedRate: number | null = serverRate ?? null
   // the rate the list shows ("" until picked) is the rate that is sent
   const shownRate = pickedRate(charge.gst_rate, rates)
 
@@ -1806,15 +1806,15 @@ export default function FolioView() {
                 onChange={(e) => setCharge({ ...charge, amount: e.target.value })}
               />
               {noTax ? null : fixedRate !== null ? (
-                /* the server taxes food & beverage at the pack's F&B rate
-                   whatever is picked (_resolve_charge_gst) - show that rate
-                   rather than offer a choice that would be ignored */
+                /* the server sets this charge's rate whatever is picked
+                   (_fixed_charge_gst) - show that rate rather than offer a
+                   choice that would be ignored */
                 <span
                   className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-sm text-zinc-600"
-                  title={t("Food & beverage is taxed at the property's F&B rate.")}
+                  title={t("The tax rules set this rate for what is charged.")}
                 >
                   {t("{tax} {rate}%", { tax: taxLabel(), rate: fixedRate })}
-                  <span className="ml-1 text-xs text-zinc-400">{t("(F&B rate)")}</span>
+                  <span className="ml-1 text-xs text-zinc-400">{t("(set by the tax rules)")}</span>
                 </span>
               ) : (
                 <select

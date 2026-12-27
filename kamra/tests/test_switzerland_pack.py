@@ -97,7 +97,62 @@ class TestSwissPack(SwissTestCase):
 		self.assertEqual(rate("Misc", "Spa massage (Gutschein)", given=8.1) or 8.1, 8.1)
 		self.assertEqual(rate("Spa", "Massage"), 8.1)
 		self.assertEqual(rate("Misc", "Wine", drink=1), 8.1)
-		self.assertIsNone(rate("Misc", "Lost key", given=8.1))
+		self.assertIsNone(rate("Misc", "Something else", given=8.1))
+
+	def test_the_law_sets_the_rate_whatever_is_picked(self):
+		"""ESTV MWST-Branchen-Info 08, 1.1, 6.1-6.2, 7.4-7.6, 8.4-8.7."""
+		expected = {
+			3.8: (("Early Check-in", ""), ("Late Checkout", ""), ("Extra Guests", "Baby cot"),
+			      ("Cleaning Fee", "Final cleaning"), ("Misc", "Zusatzbett"), ("Misc", "Kinderbett"),
+			      ("Food & Beverage", "Champagner-Frühstück")),
+			8.1: (("Pet Charge", "Dog"), ("Misc", "Hund"), ("Misc", "Parkplatz"), ("Misc", "Sauna"),
+			      ("Misc", "Seminarraum"), ("Misc", "Skiverleih"), ("Laundry", "Shirts"),
+			      ("Telephone", "Call"), ("Food & Beverage", "Takeaway beer"), ("Misc", "Glass of wine"),
+			      ("Food & Beverage", "Ginger ale"), ("Misc", "Hot dog")),
+			2.6: (("Food & Beverage", "Takeaway sandwich"), ("Food & Beverage", "Takeaway ginger ale")),
+			0.0: (("Stolen / Damaged Items", "Wine glasses"), ("Misc", "Broken lamp"),
+			      ("Misc", "Schlüsselverlust"), ("Misc", "Annullation Massage"), ("Misc", "Smoking penalty"),
+			      ("Misc", "Damage / security deposit withheld: parking barrier")),
+		}
+		for want, charges in expected.items():
+			for ctype, text in charges:
+				for given in (0, 2.6, 3.8, 8.1):
+					with self.subTest(charge=ctype, text=text, given=given):
+						self.assertEqual(ch.charge_tax_rate(PROP, ctype, text, 0, given, True), want)
+
+	def test_the_form_is_told_the_rate(self):
+		from kamra.api import fixed_charge_tax
+		self.assertEqual(fixed_charge_tax(PROP, "Misc", "Parking"), {"rate": 8.1})
+		self.assertEqual(fixed_charge_tax(PROP, "Food & Beverage", "Breakfast", has_stay=0), {"rate": 8.1})
+		self.assertEqual(fixed_charge_tax(PROP, "Misc", "Something else"), {"rate": None})
+
+	def test_a_pet_is_a_service_and_cleaning_is_lodging(self):
+		self.set(pets_allowed=1, pet_charge=25, pet_charge_basis="Per stay", cleaning_fee=60,
+		         cleaning_fee_taxable=1)
+		for quoted in (1, 0):
+			with self.subTest(quoted=quoted):
+				res = self.stay(1, post=False, pets=1, auto_price=1)
+				if quoted:
+					self.assertAlmostEqual(res.amount_after_tax, 250 + 25 + 60 + 9.40, 2)
+				else:
+					res.db_set("quote_snapshot", None)
+					res.reload()
+				folio_mod.open_folio(res)
+				got = {c.charge_type: (round(c.gst_rate, 6), round(c.total, 2)) for c in frappe.get_all(
+					"Folio Charge", filters={"reservation": res.name}, fields=["charge_type", "gst_rate", "total"])}
+				got = got or {c.charge_type: (round(c.gst_rate, 6), round(c.total, 2)) for c in frappe.get_doc(
+					"Folio", {"reservation": res.name, "folio_type": "Guest"}).charges}
+				self.assertEqual(got["Pet Charge"], (8.1, 25))
+				self.assertEqual(got["Cleaning Fee"], (3.8, 60))
+
+	def test_an_add_on_card_keeps_a_swiss_rate(self):
+		for name, given, want in (("Baby cot", 18, 3.8), ("Parking", 18, 8.1), ("Fondue evening", 18, 8.1),
+		                          ("Guided walk", 0, 0), ("Guided walk", 18, 8.1)):
+			with self.subTest(name=name, given=given):
+				doc = frappe.get_doc({"doctype": "Experience", "property": PROP, "experience_name": name,
+				                      "price": 10, "gst_rate": given})
+				doc.validate()
+				self.assertEqual(doc.gst_rate, want)
 
 	def test_breakfast_plan_is_taxed_with_the_room(self):
 		plans = {}
@@ -715,6 +770,22 @@ class TestFeesWithoutVat(SwissTestCase):
 		nights = sum(r.rate * (1 + r.gst_rate / 100) for r in res.night_rates)
 		self.no_show(res)
 		self.assert_untaxed(res, round(nights, 2))
+
+	def test_unused_nights_of_an_early_departure(self):
+		"""The price of the nights not used, by the hotel's terms, without VAT."""
+		from kamra import checkout
+		res = self.stay(3, post=False, auto_price=1)
+		res.db_set("status", "Checked In")
+		res.reload()
+		folio_mod.open_folio(res)
+		with patch("kamra.checkout.nowdate", return_value=str(d(1))):
+			plan = checkout.early_departure_plan(res)
+			self.assertEqual((plan["fees"]["One Night"], plan["fees"]["All Nights"]), (250, 500))
+			self.assertEqual({line["tax_rate"] for line in plan["lines"]["All Nights"]}, {0.0})
+			checkout.apply_early_departure(res.name, "Family matter")
+		line = [c for c in self.bill(res).charges if c.charge_type == "Early Departure"]
+		self.assertEqual([(c.amount, c.gst_amount, c.total) for c in line], [(500, 0, 500)])
+		self.assertNotIn("tax", line[0].description)
 
 	def test_one_night_and_first_night_kept(self):
 		for decision in ({"fee": "charge", "basis": "First Night"}, {"fee": "keep_first"}):

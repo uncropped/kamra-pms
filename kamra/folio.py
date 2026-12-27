@@ -297,7 +297,8 @@ def _post_stay_fee(reservation, folio_name: str, component: str,
                    charge_type: str, description: str, fallback: float):
 	"""Post a one-time stay fee at the amount and tax in the booking's quote
 	snapshot, so a later price change never re-bills the guest. Without a
-	snapshot line it posts `fallback` untaxed. Idempotent per folio."""
+	snapshot line it posts `fallback`, untaxed unless the country fixes the
+	fee's rate. Idempotent per folio."""
 	amount = 0.0
 	tax_rate = 0.0
 	snap = getattr(reservation, "quote_snapshot", None)
@@ -315,10 +316,13 @@ def _post_stay_fee(reservation, folio_name: str, component: str,
 	reading = booking_reading(reservation)
 	if amount <= 0 and fallback > 0:
 		amount = fallback
-		if reading["levy_on_extras"]:
-			# the property's fee is the shown price: take the levy out of it
+		from kamra.localization import charge_tax_rate, pack_for
+		tax_rate = charge_tax_rate(pack_for(reservation.property), reservation.property,
+		                           charge_type, description, 0, 0, True) or 0.0
+		if reading["levy_on_extras"] or tax_rate:
+			# the property's fee is the shown price: take the levy and tax out of it
 			from kamra.pricing import extra_net
-			amount = round(float(extra_net(reservation.property, fallback, 0,
+			amount = round(float(extra_net(reservation.property, fallback, tax_rate,
 			                               reading)), 6)
 	if amount <= 0:
 		return

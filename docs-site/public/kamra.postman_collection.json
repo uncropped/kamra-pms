@@ -1857,6 +1857,43 @@
      }
     },
     {
+     "name": "fixed_charge_tax",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "Authorization",
+        "value": "token {{api_key}}:{{api_secret}}"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/method/kamra.api.fixed_charge_tax",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "method",
+        "kamra.api.fixed_charge_tax"
+       ]
+      },
+      "description": "For a charge form: the tax rate this charge will get whatever is\npicked, or null where the picked rate counts. `has_stay`: the bill\nbelongs to a guest who sleeps here.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"property\": \"Your Property\",\n  \"charge_type\": \"<charge_type>\",\n  \"description\": \"\",\n  \"is_alcohol\": 0,\n  \"has_stay\": 1\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     }
+    },
+    {
      "name": "void_folio_charge",
      "request": {
       "method": "POST",
@@ -21452,7 +21489,7 @@
         "kamra.books.profit_and_loss"
        ]
       },
-      "description": "A management P&L for the period, before tax: revenue by department\n(rooms, food and beverage, banquets, other, less allowances) and\nexpenses (approved supplier bills by category on their bill date, petty\ncash by category, cash paid out from the tills). Credit notes on\nclosed bills count under allowances. Not statutory accounts: payroll, depreciation and anything\npaid outside Kamra are not in it.",
+      "description": "A management P&L for the period, before tax: revenue by department\n(rooms, food and beverage, banquets, other, less allowances) and\nexpenses (approved supplier bills by category on their bill date, petty\ncash by category, cash paid out from the tills, the lodging levy paid\nout of the room price). Credit notes on\nclosed bills count under allowances. Not statutory accounts: payroll, depreciation and anything\npaid outside Kamra are not in it.",
       "body": {
        "mode": "raw",
        "raw": "{\n  \"property\": \"Your Property\",\n  \"from_date\": \"2026-08-01\",\n  \"to_date\": \"2026-08-31\"\n}",
@@ -21489,7 +21526,7 @@
         "kamra.books.balance_sheet"
        ]
       },
-      "description": "What is owed to the hotel and what it owes, as of a date (default\ntoday): guest ledger and city ledger against advance deposits and\nsupplier bills, plus cash in open tills when the date is today. Tax\ncollected this month is shown for reference, not in the totals: Kamra\ndoes not record tax paid to the government. Not a full balance sheet:\nthe bank, fixed assets, loans and equity are not in Kamra.",
+      "description": "What is owed to the hotel and what it owes, as of a date (default\ntoday): guest ledger and city ledger against advance deposits and\nsupplier bills, plus cash in open tills when the date is today. Tax\ncollected and guest levies due this month are shown for reference, not in\nthe totals: Kamra does not record what was paid to the authorities. Not a full balance sheet:\nthe bank, fixed assets, loans and equity are not in Kamra.",
       "body": {
        "mode": "raw",
        "raw": "{\n  \"property\": \"Your Property\"\n}",

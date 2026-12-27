@@ -1906,14 +1906,16 @@ def quote(
 		total_base += over_cap
 
 	# Pets: their own line, taxed at the stay's room GST like the cleaning
-	# fee. A voucher discounts the stay, not the pet charge.
+	# fee unless the country pack says otherwise. A voucher discounts the stay, not the pet charge.
 	pets = max(0, cint(pets))
 	pet_fee = pet_charge_amount(prop, pets, billable_nights)
 	pet_tax = Decimal(0)
 	if pet_fee > 0:
+		from kamra.localization import pack_for, pet_tax_rate
 		avg_gst = (room_tax / room_total * Decimal(100)) if room_total else Decimal(0)
-		pet_fee = extra_net(property, pet_fee, avg_gst, reading)
-		pet_tax = pet_fee * avg_gst / Decimal(100)
+		pet_gst = _dec(pet_tax_rate(pack_for(property), property, avg_gst))
+		pet_fee = extra_net(property, pet_fee, pet_gst, reading)
+		pet_tax = pet_fee * pet_gst / Decimal(100)
 		tax += pet_tax
 		total_base += pet_fee
 

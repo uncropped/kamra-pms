@@ -100,6 +100,12 @@ def meal_plan_tax_rate(pack, property: str | None, code: str | None) -> float:
 	return float(fn(property, code) if fn else pack.fnb_tax_rate(property))
 
 
+def pet_tax_rate(pack, property: str | None, room_rate) -> float:
+	"""The tax on a pet charge: the room's, unless the pack taxes it apart."""
+	fn = getattr(pack, "pet_tax_rate", None)
+	return float(fn(property) if fn else room_rate)
+
+
 def charge_tax_rate(pack, property: str, charge_type: str, description: str,
                     is_alcohol, provided, has_stay: bool) -> float | None:
 	"""The rate the country fixes for a posted charge, for a pack with its own
@@ -109,8 +115,22 @@ def charge_tax_rate(pack, property: str, charge_type: str, description: str,
 	          has_stay) if fn else None
 
 
+def catalogue_tax_rate(property: str, name: str, given) -> float:
+	"""The tax rate an add-on or a venue keeps on its card. Where the country
+	fixes it by what is sold (charge_tax_rate) that rate wins, and one the
+	country does not have becomes its services rate; elsewhere as given."""
+	pack = pack_for(property)
+	if not getattr(pack, "charge_tax_rate", None):
+		return float(given or 0)
+	own = charge_tax_rate(pack, property, "Misc", name, 0, given, True)
+	if own is not None:
+		return own
+	known = [float(r) for r in pack.tax_rate_options(property)]
+	return float(given or 0) if float(given or 0) in known else services_tax_rate(pack, property)
+
+
 def policy_fees_taxed(property: str) -> bool:
-	"""Does a no-show or cancellation fee carry the room's tax?"""
+	"""Does a no-show, cancellation or early departure fee carry the room's tax?"""
 	return bool(getattr(pack_for(property), "POLICY_FEES_TAXED", True))
 
 

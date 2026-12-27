@@ -3061,6 +3061,33 @@ def _check_charge_amount_and_tax(property: str, amount, gst_rate):
 			", ".join(f"{r:g}" for r in allowed)))
 
 
+def _fixed_charge_gst(property: str, charge_type: str, description: str,
+                      is_alcohol: int, provided: float, has_stay: bool) -> float | None:
+	"""The rate a charge gets whatever the caller sends: the country pack's
+	own rule, else the F&B rate; None where the picked rate counts."""
+	from kamra.localization import charge_tax_rate, pack_for
+	own = charge_tax_rate(pack_for(property), property, charge_type, description,
+	                      is_alcohol, provided, has_stay)
+	if own is not None or is_alcohol:
+		return own
+	text = f"{charge_type} {description}".lower()
+	if any(w in text for w in _FNB_WORDS):
+		from kamra.folio import _fnb_gst
+		return float(_fnb_gst(property))
+	return None
+
+
+@frappe.whitelist()
+@require_perm("Property", "view_locale")
+def fixed_charge_tax(property: str, charge_type: str, description: str = "",
+                     is_alcohol: int = 0, has_stay: int = 1) -> dict:
+	"""For a charge form: the tax rate this charge will get whatever is
+	picked, or null where the picked rate counts. `has_stay`: the bill
+	belongs to a guest who sleeps here."""
+	return {"rate": _fixed_charge_gst(property, charge_type, description,
+	                                  cint(is_alcohol), 0, bool(cint(has_stay)))}
+
+
 def _resolve_charge_gst(property: str, charge_type: str, description: str,
                         is_alcohol: int, provided: float,
                         has_stay: bool = False) -> float:
@@ -3070,17 +3097,13 @@ def _resolve_charge_gst(property: str, charge_type: str, description: str,
 	services rate; otherwise the given rate. A pack with its own rules
 	(localization.charge_tax_rate) goes first; `has_stay`: the bill is a
 	guest's who sleeps here."""
-	from kamra.localization import charge_tax_rate, pack_for
-	own = charge_tax_rate(pack_for(property), property, charge_type, description,
-	                      is_alcohol, provided, has_stay)
-	if own is not None:
-		return own
-	text = f"{charge_type} {description}".lower()
+	from kamra.localization import pack_for
+	fixed = _fixed_charge_gst(property, charge_type, description, is_alcohol,
+	                          provided, has_stay)
+	if fixed is not None:
+		return fixed
 	if is_alcohol:
 		return float(provided) if provided else 18.0
-	if any(w in text for w in _FNB_WORDS):
-		from kamra.folio import _fnb_gst
-		return float(_fnb_gst(property))
 	# a taxi is a taxable guest service: the desk form sends no rate
 	if charge_type == "Taxi" and not provided:
 		from kamra.localization import services_tax_rate

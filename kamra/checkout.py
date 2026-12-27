@@ -941,7 +941,8 @@ def early_departure_plan(res) -> dict | None:
 	check-out posts only the nights stayed; the charge, if any, is the
 	room rate of the first unused night or of all of them, one line per
 	tax rate: each night is taxed as its room charge would have been (an
-	Indian slab follows the night's tariff)."""
+	Indian slab follows the night's tariff). Where the country treats policy
+	fees as damages it is the price with its tax, and carries none."""
 	if res.status != "Checked In" or res.get("is_day_use"):
 		return None
 	from frappe.utils import add_days, date_diff
@@ -949,6 +950,7 @@ def early_departure_plan(res) -> dict | None:
 	from kamra.business_date import get_business_date
 	from kamra.folio import _nightly_gst, _nightly_room_rate
 	from kamra.ledger import home_digits
+	from kamra.localization import policy_fees_taxed
 	from kamra.settings import get_setting
 
 	digits = max(home_digits(res.property), 2)
@@ -963,6 +965,10 @@ def early_departure_plan(res) -> dict | None:
 	          for i in range(date_diff(booked_out, new_out))]
 	rates = [round(flt(_nightly_room_rate(res, d)), digits) for d in unused]
 	taxes = [flt(_nightly_gst(res, d)) for d in unused]
+	if not policy_fees_taxed(res.property):
+		# damages, like a no-show: the guest pays the same price, none of it tax
+		rates = [round(rate * (1 + tax / 100), digits) for rate, tax in zip(rates, taxes)]
+		taxes = [0.0] * len(taxes)
 	by_tax = {}
 	for rate, tax in zip(rates, taxes):
 		line = by_tax.setdefault(tax, {"nights": 0, "amount": 0.0, "tax_rate": tax})
@@ -1030,6 +1036,7 @@ def apply_early_departure(reservation: str, reason: str,
 	if amount > EPS:
 		from kamra.business_date import get_business_date
 		from kamra.folio import _recalculate, target_folio
+		from kamra.localization import policy_fees_taxed
 		from kamra.ledger import code_for_charge_type, save_folio
 		# the charge stands in for room nights: it bills where the room does
 		# (a company that pays the room pays it), as check-out would have
@@ -1044,8 +1051,12 @@ def apply_early_departure(reservation: str, reason: str,
 				"charge_type": "Early Departure",
 				"transaction_code": code_for_charge_type("Early Departure"),
 				"reservation": res.name,
-				"description": _("Early departure: {0} of {1} unused night(s) at {2}% tax").format(
-					line["nights"], plan["unused_nights"], f"{line['tax_rate']:g}"),
+				"description": (
+					_("Early departure: {0} of {1} unused night(s) at {2}% tax").format(
+						line["nights"], plan["unused_nights"], f"{line['tax_rate']:g}")
+					if line["tax_rate"] or policy_fees_taxed(res.property)
+					else _("Early departure: compensation for {0} of {1} unused night(s)").format(
+						line["nights"], plan["unused_nights"])),
 				"qty": 1, "rate": line["amount"], "amount": line["amount"],
 				"gst_rate": line["tax_rate"], "auto_posted": 1,
 			})

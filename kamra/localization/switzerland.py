@@ -15,8 +15,16 @@ Kurtaxe and the canton's lodging levy (Beherbergungsabgabe) are per person
 and by age. They are not written here as rules: every property keeps its own
 dated tariff (kamra.guest_levies), and LEVY_PRESETS only fills that in.
 
-Half board is billed at 8.1% on its whole price. An operator that splits the
-breakfast out sells it as the CP meal plan (3.8%) and dinner on its own.
+  - no VAT either: damages, and what a guest pays for cancelling or not coming
+
+What the special rate covers is a closed list (ESTV, MWST-Branchen-Info 08,
+6.1): the bed, breakfast, cleaning and linen, whether or not billed apart.
+Parking, the sauna or a pet in the room share it only while they are free with
+every room; charged for, they are ordinary services (6.1.3, 6.2).
+
+Half board is billed as its own line, so it is taxed at 8.1%. Only half board
+booked by check-in for the whole stay and billed with the room as one price may
+take 3.8% as a whole (6.4.3.1); Kamra does not bill it that way.
 """
 
 import re
@@ -89,11 +97,31 @@ _LEVIES = ("kurtaxe", "taxe de séjour", "tourist tax", "city tax", "beherbergun
 _VOUCHERS = ("voucher", "gutschein", "bon cadeau")
 _FOOD = ("food", "dinner", "lunch", "meal", "restaurant", "beverage", "snack",
          "room service", "kitchen", "buffet", "minibar", "mini bar", "halbpension",
-         "half board", "abendessen", "mittagessen")
-_SERVICE_WORDS = ("massage", "spa", "wellness", "laundry", "parking", "treatment", "behandlung")
+         "half board", "abendessen", "mittagessen", "apéro", "apero")
+_SERVICE_WORDS = (
+	"massage", "spa", "wellness", "sauna", "laundry", "wäsche", "treatment", "behandlung",
+	"parking", "parkplatz", "parkgebühr", "garage", "tiefgarage", "einstellhalle",
+	"ladestation", "e-auto", "ev charging",
+	"pet", "pets", "dog", "cat", "hund", "hunde", "haustier", "katze",
+	"ski rental", "skiverleih", "skimiete", "bike", "velo", "schlitten", "sledge",
+	"shuttle", "membership", "pay-tv", "telefon", "phone",
+	"seminar", "seminarraum", "sitzungszimmer", "conference", "meeting room", "saalmiete", "souvenir", "postkarte", "postcard")
+_ALCOHOL = ("beer", "bier", "wine", "wein", "prosecco", "champagne", "champagner", "spirits",
+            "schnaps", "liqueur", "likör", "cocktail", "aperol", "whisky", "gin")
+# the stay itself, and its cleaning and linen, billed apart
+_LODGING = ("extra bed", "zusatzbett", "beistellbett", "baby cot", "cot", "kinderbett",
+            "babybett", "early check-in", "late check-out", "late checkout", "frühe anreise",
+            "späte abreise", "final cleaning", "endreinigung", "zimmerreinigung", "bettwäsche")
+_LODGING_TYPES = ("Early Check-in", "Late Checkout", "Extra Guests", "Cleaning Fee")
+# true damages and penalties: nothing is supplied for them (MWSTG 18 II i)
+# (a reminder fee is not one: ESTV, MWST-Info 04, 3.8.2.3)
+_DAMAGES = ("smoking penalty", "smoking fee", "rauchgebühr",
+            "damage", "damaged", "broken", "lost key", "schaden", "beschädigt", "beschädigung",
+            "zerbrochen", "schlüsselverlust", "schlüssel verloren", "annullation", "annullierung",
+            "annullationskosten", "stornogebühr", "cancellation fee", "no-show", "no show")
 # services with a known rate: one posted without any rate is not untaxed
 _SERVICES = ("Food & Beverage", "Minibar", "Laundry", "Spa", "Taxi", "Telephone",
-             "Meal Plan")
+             "Meal Plan", "Pet Charge")
 
 
 def calculate_room_tax(property, room_type_doc, nightly_rate) -> Decimal:
@@ -116,16 +144,35 @@ def meal_plan_tax_rate(property, code) -> float:
 	return float(ACCOMMODATION_VAT if code == "CP" else STANDARD_VAT)
 
 
+def pet_tax_rate(property) -> float:
+	"""A pet charged for is an ordinary service: only one that stays free with
+	every room is part of the lodging (MBI 08, 6.1.3)."""
+	return float(STANDARD_VAT)
+
+
 def _has(text: str, words) -> bool:
 	return any(re.search(rf"(?<!\w){re.escape(w)}", text) for w in words)
+
+
+def _says(text: str, words) -> bool:
+	"""As _has, for words that also begin others ("cot", "gin", "pet")."""
+	return any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text) for w in words)
 
 
 def charge_tax_rate(property, charge_type, description, is_alcohol, provided,
                     has_stay=False) -> float | None:
 	"""The rate of a charge posted at the desk, or None to leave it as given.
-	Breakfast is 3.8% only for a guest who sleeps here; a walk-in's is 8.1%."""
+	Breakfast is 3.8% only for a guest who sleeps here; a walk-in's is 8.1%.
+	Where the law fixes the rate it wins over the one picked."""
 	text = f"{charge_type or ''} {description or ''}".lower()
-	if is_alcohol:
+	if charge_type == "Stolen / Damaged Items" or _says(text, _DAMAGES):
+		return 0.0
+	if charge_type in _LODGING_TYPES or (charge_type == "Room" and not provided):
+		return float(ACCOMMODATION_VAT)
+	if charge_type in ("Misc", "", None) and _says(text, _LODGING):
+		return float(ACCOMMODATION_VAT)
+	# a takeaway beer is not food; a breakfast with a glass of prosecco is breakfast
+	if is_alcohol or (_says(text, _ALCOHOL) and not _has(text, _BREAKFAST)):
 		return float(STANDARD_VAT)
 	if _has(text, _LEVIES):
 		return 0.0
@@ -136,7 +183,7 @@ def charge_tax_rate(property, charge_type, description, is_alcohol, provided,
 		return float(REDUCED_VAT)
 	if _has(text, _BREAKFAST) and "room service" not in text:
 		return float(ACCOMMODATION_VAT if has_stay else STANDARD_VAT)
-	if _has(text, _FOOD) or (charge_type in _SERVICES and not provided):
+	if _has(text, _FOOD) or charge_type in _SERVICES or _says(text, _SERVICE_WORDS):
 		return float(STANDARD_VAT)
 	return None
 

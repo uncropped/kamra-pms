@@ -5,7 +5,7 @@ outline: 2
 # REST API reference
 
 Every endpoint below is a whitelisted function - the same governed layer
-the UI and the AI use. **730 endpoints**, generated from the source
+the UI and the AI use. **731 endpoints**, generated from the source
 (`docs-site/gen_api.py`), so this page always matches the code.
 
 ## Calling convention
@@ -797,6 +797,22 @@ Day-use hours are billed from the booked time, so neither moves the bill.
 | `actual_check_out` | no | `None` |
 | `reason` | no | `None` |
 | `pin` | no | `None` |
+
+### `kamra.api.fixed_charge_tax`
+
+**GET/POST** · permission: `Property: view_locale` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Revenue Manager`, `Housekeeping`, `Kamra Agent`, `Housekeeping Supervisor`, `Night Auditor`, `F&B Manager`, `Kamra Service Account`
+
+For a charge form: the tax rate this charge will get whatever is
+picked, or null where the picked rate counts. `has_stay`: the bill
+belongs to a guest who sleeps here.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+| `charge_type` | yes |  |
+| `description` | no | `''` |
+| `is_alcohol` | no | `0` |
+| `has_stay` | no | `1` |
 
 ### `kamra.api.void_folio_charge`
 
@@ -8892,7 +8908,8 @@ Read-only.
 A management P&L for the period, before tax: revenue by department
 (rooms, food and beverage, banquets, other, less allowances) and
 expenses (approved supplier bills by category on their bill date, petty
-cash by category, cash paid out from the tills). Credit notes on
+cash by category, cash paid out from the tills, the lodging levy paid
+out of the room price). Credit notes on
 closed bills count under allowances. Not statutory accounts: payroll, depreciation and anything
 paid outside Kamra are not in it.
 
@@ -8909,8 +8926,8 @@ paid outside Kamra are not in it.
 What is owed to the hotel and what it owes, as of a date (default
 today): guest ledger and city ledger against advance deposits and
 supplier bills, plus cash in open tills when the date is today. Tax
-collected this month is shown for reference, not in the totals: Kamra
-does not record tax paid to the government. Not a full balance sheet:
+collected and guest levies due this month are shown for reference, not in
+the totals: Kamra does not record what was paid to the authorities. Not a full balance sheet:
 the bank, fixed assets, loans and equity are not in Kamra.
 
 | Param | Required | Default |
