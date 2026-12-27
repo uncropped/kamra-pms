@@ -110,11 +110,13 @@ not in it, and neither are extras guests may still spend.
 any dates up to a year):
 
 - **Revenue** before tax by department: rooms (less room discounts),
-  food and beverage, banquets and other income, less allowances (credit
+  food and beverage, banquets, spa and recreation, and other income, less allowances (credit
   notes on settled bills included). Each sale
   is counted once: a restaurant bill charged to a room counts from the
   restaurant bill, and a banquet from the function on its event date.
-  The room levy and go-live balances are not revenue.
+  Spa visits and memberships paid at the recreation desk count on the
+  day they were paid, and are in the Accounting Export under their receipt
+  number. The room levy and go-live balances are not revenue.
 - **Expenses**: approved supplier bills by category on their bill date,
   petty cash by category, and cash paid out from the tills. Bills still
   awaiting approval are left out until approved (the cash outlook shows

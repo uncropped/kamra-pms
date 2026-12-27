@@ -181,7 +181,7 @@ class TestFinanceBooks(AuditTestCase):
 
 		p = books.profit_and_loss(PROP_A, d(0), d(0))
 		rev = {r["key"]: r["amount"] for r in p["revenue"]}
-		self.assertEqual(rev, {"rooms": 3600, "fnb": 0, "banquets": 0,
+		self.assertEqual(rev, {"rooms": 3600, "fnb": 0, "banquets": 0, "spa": 0,
 		                       "other": 300, "allowances": -100})
 		self.assertEqual(p["revenue_total"], 3800)
 		self.assertEqual(p["expense_total"], 1150)

@@ -464,6 +464,45 @@ def _note(doc, action: str, days: int = 0, note: str | None = None) -> None:
 	doc.save()
 
 
+def desk_sales(property: str, start, end) -> list[dict]:
+	"""Visits and memberships paid at the desk from `start` to `end`, for the
+	books: they are on no guest or company bill. Each counts on the day the
+	money was taken, a membership in full."""
+	from kamra.localization import pack_for, services_tax_rate
+	day = ["between", [f"{getdate(start)} 00:00:00", f"{getdate(end)} 23:59:59"]]
+	standard = flt(services_tax_rate(pack_for(property), property))
+	categories = dict(frappe.get_all("Recreation Facility", filters={"property": property},
+	                                 fields=["name", "category"], as_list=True))
+	out = []
+
+	def add(ref, at, who, item, charge_type, net, tax, rounding, paid_by):
+		rate = 0.0
+		if tax and net:
+			# the rate it was sold at: today's unless the amounts say another
+			rate = standard if abs(net * standard / 100 - tax) < 0.02 else round(tax / net * 100, 1)
+		out.append({"ref": ref, "date": str(at)[:10], "who": who, "item": item,
+		            "charge_type": charge_type, "net": round(net, 2), "tax": round(tax, 2),
+		            "rounding": round(rounding, 2), "rate": rate, "paid_by": paid_by or "Cash"})
+
+	for v in frappe.get_all(
+			"Recreation Visit",
+			filters={"property": property, "payment_mode": "Cash", "amount": [">", 0], "started_at": day},
+			fields=["name", "started_at", "who", "facility", "facility_name", "amount", "tax",
+			        "rounding", "paid_by", "booking"]):
+		sold = v.booking and frappe.db.get_value("Recreation Booking", v.booking, "treatment")
+		item = sold and frappe.db.get_value("Recreation Treatment", sold, "treatment_name")
+		add(v.name, v.started_at, v.who, item or v.facility_name, _charge_type(categories.get(v.facility)),
+		    flt(v.amount), flt(v.tax), flt(v.rounding), v.paid_by)
+	for m in frappe.get_all(
+			"Recreation Membership",
+			filters={"property": property, "paid": 1, "amount": [">", 0], "creation": day,
+			         "company": ["is", "not set"]},
+			fields=["name", "creation", "customer_name", "plan_name", "amount", "tax", "payment_mode"]):
+		add(m.name, m.creation, m.customer_name, m.plan_name, "Spa",
+		    flt(m.amount) - flt(m.tax), flt(m.tax), 0.0, m.payment_mode)
+	return sorted(out, key=lambda r: (r["date"], r["ref"]))
+
+
 @frappe.whitelist(methods=["POST"])
 @require_roles(*DESK, scope={"membership": "Recreation Membership"})
 def freeze_membership(membership: str, note: str | None = None) -> dict:

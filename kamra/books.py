@@ -15,6 +15,8 @@ Revenue is counted once, the way the night audit report does it:
   and go-live opening balances, which are not revenue
 - restaurant bills (POS Order) from the bill itself, paid at the outlet
   or charged to a room
+- spa and recreation: spa charges on folios, and visits and memberships paid
+  at the recreation desk, which are on no folio (kamra.recreation.desk_sales)
 - banquets from the function (Venue Booking) on its event date
 All figures are before tax.
 
@@ -207,11 +209,12 @@ def _revenue(property: str, start, end) -> dict:
 		  AND fc.charge_type NOT IN %(skip)s AND {NOT_FOLIO}
 		GROUP BY fc.charge_type
 		""", {"p": property, "s": start, "e": end, "skip": FOLIO_SKIP}, as_dict=True)
-	rev = {"rooms": 0.0, "fnb": 0.0, "banquets": 0.0, "other": 0.0, "allowances": 0.0}
+	rev = {"rooms": 0.0, "fnb": 0.0, "banquets": 0.0, "spa": 0.0, "other": 0.0, "allowances": 0.0}
 	for r in rows:
 		group = (CHARGE_TYPE_TO_CODE.get(r.charge_type) or ("", "", "Other"))[2]
 		key = ("rooms" if group == "Rooms" or r.charge_type == "Discount" else
 		       "fnb" if group == "F&B" else
+		       "spa" if r.charge_type == "Spa" else
 		       "allowances" if r.charge_type == "Allowance" else "other")
 		rev[key] += flt(r.amount)
 	rev["fnb"] += flt(frappe.db.sql(
@@ -223,6 +226,8 @@ def _revenue(property: str, start, end) -> dict:
 	from kamra import pos_refunds
 	rev["fnb"] -= sum(pos_refunds.before_tax(r) for r in
 	                  pos_refunds.refunds_between(start, end, property=property))
+	from kamra.recreation import desk_sales
+	rev["spa"] += sum(s["net"] for s in desk_sales(property, start, end))
 	# a confirmed function counts once it has been held
 	rev["banquets"] += flt(frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- values are parameterized; the interpolated text is a module constant
 		f"""SELECT COALESCE(SUM(taxable_amount), 0) FROM `tabVenue Booking`
@@ -244,7 +249,7 @@ def _revenue(property: str, start, end) -> dict:
 
 def tax_collected(property: str, start, end) -> float:
 	"""Tax on guest bills (folio charges) plus banquets billed outside a
-	folio. Tax on restaurant bills paid at the outlet is not split out."""
+	folio, and visits and memberships paid at the recreation desk. Tax on restaurant bills paid at the outlet is not split out."""
 	folio = frappe.db.sql(
 		"""SELECT COALESCE(SUM(fc.gst_amount), 0)
 		   FROM `tabFolio Charge` fc JOIN `tabFolio` f ON fc.parent = f.name
@@ -256,7 +261,8 @@ def tax_collected(property: str, start, end) -> float:
 		   WHERE property = %(p)s AND event_date BETWEEN %(s)s AND %(e)s
 		     AND {BANQUET_HELD} AND IFNULL(posted_to_folio, 0) = 0""",
 		{"p": property, "s": start, "e": end, "t": nowdate()})[0][0]
-	return _r(flt(folio) + flt(banquet))
+	from kamra.recreation import desk_sales
+	return _r(flt(folio) + flt(banquet) + sum(s["tax"] for s in desk_sales(property, start, end)))
 
 
 def _bills_in(property: str, start, end):
@@ -283,7 +289,7 @@ def _dates(from_date, to_date):
 @require_perm("City Ledger Entry", "view_financials")
 def profit_and_loss(property: str, from_date: str, to_date: str):
 	"""A management P&L for the period, before tax: revenue by department
-	(rooms, food and beverage, banquets, other, less allowances) and
+	(rooms, food and beverage, banquets, spa, other, less allowances) and
 	expenses (approved supplier bills by category on their bill date, petty
 	cash by category, cash paid out from the tills, the lodging levy paid
 	out of the room price). Credit notes on
@@ -306,7 +312,7 @@ def profit_and_loss(property: str, from_date: str, to_date: str):
 		     AND business_date BETWEEN %(s)s AND %(e)s""",
 		{"p": property, "s": start, "e": end})[0]
 	revenue = [{"key": k, "amount": rev[k]}
-	           for k in ("rooms", "fnb", "banquets", "other", "allowances")]
+	           for k in ("rooms", "fnb", "banquets", "spa", "other", "allowances")]
 	revenue_total = _r(sum(rev.values()))
 	from kamra.guest_levies import levies_due
 	levy_cost = levies_due(property, start, end)["cantonal_in_price"]

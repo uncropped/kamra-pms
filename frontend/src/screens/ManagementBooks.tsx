@@ -43,6 +43,7 @@ const LABEL: Record<string, string> = {
   rooms: "Rooms",
   fnb: "Food and beverage",
   banquets: "Banquets",
+  spa: "Spa and recreation",
   other: "Other income",
   allowances: "Allowances",
   cash_in_tills: "Cash in open tills",

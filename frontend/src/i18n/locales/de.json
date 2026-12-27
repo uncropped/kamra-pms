@@ -7977,5 +7977,8 @@
   "Number of periods (3 with Month: three months)": "Anzahl Zeiträume (3 bei Monat: drei Monate)",
   "The visit limit is for": "Das Besuchslimit gilt für",
   "The whole membership": "Die ganze Mitgliedschaft",
-  "The visit limit counts": "Das Besuchslimit zählt"
+  "The visit limit counts": "Das Besuchslimit zählt",
+  "Spa and recreation": "Spa und Freizeit",
+  "Closed invoices and paid spa receipts, ready to import into your books.": "Abgeschlossene Rechnungen und bezahlte Spa-Quittungen, bereit für den Import in Ihre Buchhaltung.",
+  "{n} spa receipts": "{n} Spa-Quittungen"
 }

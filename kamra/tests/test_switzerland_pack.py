@@ -235,6 +235,30 @@ class TestSwissPack(SwissTestCase):
 		row = frappe._dict(visit_limit=2, limit_per="Month", limited_facility=self.spa_room)
 		self.assertEqual(rec.visits_left(sold["name"], row, TODAY, 5, frappe.utils.add_months(TODAY, 1)), 2)
 
+	def test_desk_sales_reach_the_books_once(self):
+		from kamra import books
+		from kamra.accounting import export_invoices
+		rec = self.spa()
+		visit = rec.check_in(self.spa_room, customer=self.guest_)["name"]
+		plan = rec.save_plan(PROP, "Spa-Abo", "Month", 360, 0, period_count=3, facility=self.spa_room)["name"]
+		sold = rec.sell_membership(self.guest_, plan)["name"]
+		frappe.db.set_value("Recreation Membership", sold, "creation", f"{TODAY} 11:00:00", update_modified=False)
+		rec.check_in(self.spa_room, customer=self.guest_)  # on the membership: nothing more to count
+		res = self.stay(1, post=False, status="Checked In", room=make_room(PROP, self.rt, "203"))
+		rec.check_in(self.spa_room, reservation=res.name)  # on the room bill
+		self.assertEqual([(s["ref"], s["net"], s["tax"], s["rate"]) for s in sorted(
+			rec.desk_sales(PROP, TODAY, TODAY), key=lambda s: s["net"])],
+		                 [(visit, 29.6, 2.4, 8.1), (sold, 333.02, 26.98, 8.1)])
+		pnl = books.profit_and_loss(PROP, TODAY, TODAY)
+		self.assertAlmostEqual(next(r["amount"] for r in pnl["revenue"] if r["key"] == "spa"),
+		                       29.6 + 333.02 + 29.6, 1)
+		self.assertAlmostEqual(pnl["tax_collected"], 2.4 + 26.98 + 2.4, 1)
+		out = export_invoices(PROP, TODAY, TODAY)
+		self.assertEqual({r["invoice_number"]: (r["grand_total"], r["total_tax"]) for r in out["rows"]},
+		                 {visit: (32, 2.4), sold: (360, 26.98)})
+		self.assertEqual((out["totals"]["receipts"], out["totals"]["grand_total"]), (2, 392))
+		self.assertEqual(rec.desk_sales(PROP, d(1), d(2)), [])
+
 	def test_the_week_and_month_a_limit_counts(self):
 		from kamra.recreation import _counted_from as since
 		for start, per, today, want in (

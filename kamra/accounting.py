@@ -14,7 +14,9 @@ from kamra.authz import require_perm
 @require_perm("Folio Ledger Entry", "export_books")
 def export_invoices(property: str, from_date: str, to_date: str):
 	"""Every closed invoice in the window as accounting rows: one voucher per
-	invoice, taxable value, tax split (pack-shaped), party and identifiers."""
+	invoice, taxable value, tax split (pack-shaped), party and identifiers.
+	Visits and memberships paid at the recreation desk have no invoice: each
+	is a row of its own under its receipt number, on the day it was paid."""
 	from kamra.api import folio_invoice
 	from kamra.localization import default_currency, pack_for
 
@@ -62,8 +64,13 @@ def export_invoices(property: str, from_date: str, to_date: str):
 			row[c] = round(total_tax * ratios[c], 2)
 		rows.append(row)
 
+	invoices = len(rows)
+	receipts = _desk_receipts(property, prop, from_date, to_date, components, ratios)
+	rows = sorted(rows + receipts, key=lambda r: r["date"])
+
 	totals = {
-		"invoices": len(rows),
+		"invoices": invoices,
+		"receipts": len(receipts),
 		"taxable": round(sum(r["taxable"] for r in rows), 2),
 		"total_tax": round(sum(r["total_tax"] for r in rows), 2),
 		"grand_total": round(sum(r["grand_total"] for r in rows), 2),
@@ -76,6 +83,26 @@ def export_invoices(property: str, from_date: str, to_date: str):
 		"currency": prop.get("currency") or default_currency(pack_for(property)),
 		"totals": totals,
 	}
+
+
+def _desk_receipts(property, prop, from_date, to_date, components, ratios) -> list[dict]:
+	from kamra.ledger import code_for_charge_type, gl_code_of
+	from kamra.localization import pack_for, service_code_for
+	from kamra.recreation import desk_sales
+	out = []
+	for s in desk_sales(property, from_date, to_date):
+		service = service_code_for(pack_for(property), prop, s["charge_type"]) or ""
+		gl = gl_code_of(code_for_charge_type(s["charge_type"])) or ""
+		tax = {c: round(s["tax"] * ratios[c], 2) for c in components}
+		line = {"service_code": service, "gl_code": gl, "rate": s["rate"], "taxable": s["net"],
+		        "total_tax": s["tax"], **tax, "total": round(s["net"] + s["tax"], 2),
+		        "description": s["item"]}
+		out.append({
+			"invoice_number": s["ref"], "date": s["date"], "party": s["who"] or "Guest",
+			"party_tax_id": "", "place_of_supply": "", "service_code": service, "gl_code": gl,
+			"taxable": s["net"], "total_tax": s["tax"],
+			"grand_total": round(s["net"] + s["tax"] + s["rounding"], 2), "lines": [line], **tax})
+	return out
 
 
 def _lines_by_code(inv: dict, components: list, ratios: dict) -> list[dict]:

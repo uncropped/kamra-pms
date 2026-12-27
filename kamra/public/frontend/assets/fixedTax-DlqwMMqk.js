@@ -1,0 +1,3 @@
+import{r as i}from"./vendor-DtFTBSBA.js";import{e as _}from"./index-v7R4Ycop.js";const a=new Map;function g(n){const[,c]=i.useState(0),o=n.map(t=>JSON.stringify([t.property??"",t.charge_type,t.description.trim().toLowerCase(),!!t.is_alcohol,t.has_stay])),r=o.join(`
+`);return i.useEffect(()=>{let t=!0;const p=setTimeout(()=>{for(const e of new Set(r.split(`
+`))){const[s,l,f,h,m]=JSON.parse(e||"[]");!s||a.has(e)||_("kamra.api.fixed_charge_tax",{property:s,charge_type:l,description:f,is_alcohol:h?1:0,has_stay:m?1:0}).then(u=>{a.set(e,u.rate),t&&c(y=>y+1)}).catch(()=>{})}},250);return()=>{t=!1,clearTimeout(p)}},[r]),o.map(t=>a.get(t))}export{g as u};
