@@ -1307,13 +1307,16 @@ def _can_pay_online(property: str) -> bool:
 
 
 def _public_addons(property: str) -> list[dict]:
-	"""The property's add-on catalogue, as the booking page shows it."""
-	return frappe.get_all(
+	"""The property's add-on catalogue, as the booking page shows it.
+	`tax_included`: the price is what the guest pays."""
+	from kamra.localization import list_prices_include_tax
+	tax_in = list_prices_include_tax(property)
+	return [frappe._dict(a, tax_included=tax_in) for a in frappe.get_all(
 		"Experience",
 		filters={"property": property, "disabled": 0, "show_on_booking_page": 1},
 		fields=["name", "experience_name", "category", "price", "gst_rate",
 		        "duration", "description", "image_url"],
-		order_by="category asc, experience_name asc")
+		order_by="category asc, experience_name asc")]
 
 
 @frappe.whitelist(allow_guest=True)
@@ -1323,6 +1326,8 @@ def guest_stay_info(token: str):
 	for the self-service part of the check-in page."""
 	res = _live_stay(token)
 	bill = _guest_bill(res)
+	from kamra.localization import list_prices_include_tax
+	tax_in = list_prices_include_tax(res.property)  # then show what the guest pays
 	return {
 		"reservation": res.name,
 		"in_house": res.status == "Checked In",
@@ -1330,7 +1335,8 @@ def guest_stay_info(token: str):
 		"can_pay": _can_pay_online(res.property) and bill["balance_due"] > 0,
 		"addons": _public_addons(res.property),
 		"booked_addons": [{"description": a.description, "qty": a.qty,
-		                   "amount": flt(a.amount)} for a in res.get("addons") or []],
+		                   "amount": round(flt(a.amount) * (1 + flt(a.gst_rate) / 100), 2)
+		                   if tax_in else flt(a.amount)} for a in res.get("addons") or []],
 		"request_kinds": list(GUEST_REQUESTS),
 		"requests": frappe.get_all(
 			"Service Ticket", filters={"reservation": res.name, "source": "QR"},

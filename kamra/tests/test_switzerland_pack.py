@@ -154,6 +154,97 @@ class TestSwissPack(SwissTestCase):
 				doc.validate()
 				self.assertEqual(doc.gst_rate, want)
 
+	def extra(self, name="Massage", price=125, **fields):
+		return frappe.get_doc({"doctype": "Experience", "property": PROP, "experience_name": name,
+		                       "price": price, "gst_rate": 8.1, **fields}).insert(ignore_permissions=True)
+
+	def test_a_listed_price_is_what_the_guest_pays(self):
+		from kamra import laundry
+		from kamra.api import post_addon
+		from kamra.folio import addon_row
+		from kamra.pricing import offered_extras
+		card = self.extra()
+		credit = self.extra("Bath credit", 50, posts_as="Credit")
+		res = self.stay(1, post=False, status="Checked In", room=make_room(PROP, self.rt, "201"))
+		res.append("addons", addon_row(PROP, card.name, 2))
+		res.save(ignore_permissions=True)
+		folio = folio_mod.open_folio(res)
+		folio = getattr(folio, "name", folio)
+		post_addon(folio, card.name, 3)
+		with patch("kamra.api._allowance_needs_approval", return_value=False):
+			post_addon(folio, credit.name)
+		got = [round(c.total, 2) for c in frappe.get_doc("Folio", folio).charges]
+		self.assertIn(250, got)
+		self.assertIn(375, got)
+		self.assertIn(-50, got)
+		shown = offered_extras(PROP, [{"price": 125, "gst_rate": 8.1}])[0]
+		self.assertEqual((round(shown["levy_gross"], 2), round(shown["exempt_gross"], 2)), (125, 125))
+
+		laundry.save_laundry_rate(PROP, "Hemd", "Wash & Iron", 8)
+		order = frappe.get_doc({"doctype": "Laundry Order", "property": PROP, "reservation": res.name,
+		                        "room": res.room, "status": "Ready", "items": [{
+		                        	"item_name": "Hemd", "service_type": "Wash & Iron", "qty": 3,
+		                        	"returned_qty": 3, "rate": 8, "amount": 24}], "total": 24}).insert(ignore_permissions=True)
+		laundry.deliver_laundry(order.name)
+		line = frappe.get_all("Folio Charge", filters={"charge_type": "Laundry", "reservation": res.name},
+		                      fields=["gst_rate", "total"])[0]
+		self.assertEqual((line.gst_rate, round(line.total, 2)), (8.1, 24))
+
+	def test_list_prices_stay_before_tax_where_rates_do(self):
+		from kamra.folio import addon_row
+		card = self.extra()
+		self.set(rates_include_tax=0)
+		self.assertEqual(addon_row(PROP, card.name, 1)["rate"], 125)
+
+	def spa(self):
+		from kamra import recreation
+		from kamra.tests.test_recreation import patch_now
+		self.at(TODAY, "kamra.recreation")
+		self._stack.enter_context(patch_now())
+		self.spa_room = recreation.save_facility(PROP, "Spa", "Spa", 20, "Both", 32)["name"]
+		self.gym = recreation.save_facility(PROP, "Fitness", "Gym", 20, "Both", 0)["name"]
+		self.guest_ = recreation.register_customer(PROP, "UT Abo")["name"]
+		return recreation
+
+	def test_a_spa_visit_costs_its_listed_price(self):
+		rec = self.spa()
+		visit = rec.check_in(self.spa_room, customer=self.guest_)
+		self.assertEqual((visit["amount"], visit["tax"]), (29.6, 2.4))
+		slip = rec.receipt(visit["name"])
+		self.assertEqual((slip["total"], slip["tax_rate"]), (32, 8.1))
+		res = self.stay(1, post=False, status="Checked In", room=make_room(PROP, self.rt, "202"))
+		rec.check_in(self.spa_room, reservation=res.name)
+		line = frappe.get_all("Folio Charge", filters={"charge_type": "Spa", "reservation": res.name},
+		                      fields=["gst_rate", "total"])[0]
+		self.assertEqual((line.gst_rate, round(line.total, 2)), (8.1, 32))
+
+	def test_a_three_month_plan_with_two_spa_entries_a_month(self):
+		rec = self.spa()
+		plan = rec.save_plan(PROP, "Fitness- und Spa-Abo 3 Monate", "Month", 360, 2, period_count=3,
+		                     limit_per="Month", limited_facility=self.spa_room)["name"]
+		sold = rec.sell_membership(self.guest_, plan)
+		self.assertEqual(sold["ends_on"], str(rec._end(TODAY, "Month", 3)))
+		self.assertEqual(rec.receipt(sold["name"])["tax"], 26.98)
+		self.assertEqual(rec.receipt(sold["name"])["total"], 360)
+		for _i in range(2):
+			self.assertEqual(rec.check_in(self.spa_room, customer=self.guest_)["payment_mode"], "Membership")
+		for _i in range(3):  # fitness is not counted
+			self.assertEqual(rec.check_in(self.gym, customer=self.guest_)["payment_mode"], "Membership")
+		self.assertEqual(rec._memberships(self.guest_)[0]["visits_left"], 0)
+		self.assertEqual(rec.check_in(self.spa_room, customer=self.guest_)["payment_mode"], "Cash")
+		row = frappe._dict(visit_limit=2, limit_per="Month", limited_facility=self.spa_room)
+		self.assertEqual(rec.visits_left(sold["name"], row, TODAY, 5, frappe.utils.add_months(TODAY, 1)), 2)
+
+	def test_the_week_and_month_a_limit_counts(self):
+		from kamra.recreation import _counted_from as since
+		for start, per, today, want in (
+				("2027-01-06", "Week", "2027-01-12", "2027-01-06"), ("2027-01-06", "Week", "2027-01-13", "2027-01-13"),
+				("2027-01-31", "Month", "2027-02-27", "2027-01-31"), ("2027-01-31", "Month", "2027-02-28", "2027-02-28"),
+				("2027-01-31", "Month", "2027-03-30", "2027-02-28"), ("2026-11-15", "Month", "2027-01-15", "2027-01-15")):
+			with self.subTest(start=start, today=today):
+				self.assertEqual(str(since(start, per, today)), want)
+		self.assertIsNone(since("2027-01-06", None, "2027-01-12"))
+
 	def test_breakfast_plan_is_taxed_with_the_room(self):
 		plans = {}
 		for code in ("CP", "MAP"):

@@ -3266,10 +3266,11 @@ def correct_folio_charge(folio: str, charge_row: str, reason: str = "",
 @require_perm("Folio", "bill")
 def post_stay_charge(reservation: str, charge_type: str, description: str,
                      amount: float, gst_rate: float = 0, is_alcohol: int = 0,
-                     levy: int | None = None):
+                     levy: int | None = None, tax_inclusive: int = 0):
 	"""Post a charge to a stay letting the billing rules pick the folio -
 	corporate room/meals land on the Company folio, alcohol and anything
-	unruled lands on the guest. The agent-facing way to post charges."""
+	unruled lands on the guest. The agent-facing way to post charges.
+	tax_inclusive=1 reads `amount` as the price with the tax in it."""
 	res = frappe.get_doc("Reservation", reservation)
 	if res.status not in ("Confirmed", "Checked In", "Checked Out"):
 		frappe.throw("Reservation is not active.")
@@ -3288,7 +3289,8 @@ def post_stay_charge(reservation: str, charge_type: str, description: str,
 	out = _post_folio_charge(folio_name, charge_type, description, amount,
 	                         gst_rate, is_alcohol=is_alcohol,
 	                         reservation=res.name,
-	                         levy=None if levy is None else cint(levy))
+	                         levy=None if levy is None else cint(levy),
+	                         tax_inclusive=bool(cint(tax_inclusive)))
 	return {"folio": folio_name, "folio_type": out.get("folio_type"),
 	        "balance": out.get("balance")}
 
@@ -4154,8 +4156,8 @@ def addon_catalogue(folio: str):
 def post_addon(folio: str, experience: str, qty: float = 1,
                pin: str | None = None, reason_code: str | None = None):
 	"""Put an add-on from the catalogue on an open folio, `qty` of them.
-	A Charge add-on posts like a hand-posted extra (tax on top, the levy
-	where extras carry it). A Credit add-on (a voucher or package credit)
+	A Charge add-on posts like a hand-posted extra (the tax on top, or inside
+	where price lists include it; the levy where extras carry it). A Credit add-on (a voucher or package credit)
 	is an allowance of the same price: a minus line that reverses tax at
 	the add-on's rate, under the property's allowance approval, PIN and
 	voucher serial, exactly as Pass an allowance."""
@@ -4171,12 +4173,16 @@ def post_addon(folio: str, experience: str, qty: float = 1,
 		frappe.throw(_("Quantity must be a whole number above zero."))
 	amount = round(flt(exp.price) * qty, 2)
 	name = exp.experience_name if qty == 1 else f"{exp.experience_name} x {int(qty)}"
+	from kamra.localization import list_prices_include_tax
+	tax_in = list_prices_include_tax(doc.property)
 	if exp.posts_as == "Credit":
+		if tax_in:  # an allowance is typed before tax
+			amount = amount / (1 + flt(exp.gst_rate) / 100)
 		return post_allowance(folio, amount, reason=name, gst_rate=flt(exp.gst_rate),
 		                      pin=pin, reason_code=reason_code)
 	_check_charge_amount_and_tax(doc.property, amount, exp.gst_rate)
 	_post_folio_charge(folio, "Misc", name, amount, flt(exp.gst_rate),
-	                   levy=1, rate_is_final=True)
+	                   levy=1, rate_is_final=True, tax_inclusive=tax_in)
 	return {"ok": True, "folio": folio}
 
 

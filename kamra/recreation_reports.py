@@ -22,7 +22,7 @@ from frappe import _
 from frappe.utils import cint, flt, get_datetime, getdate, nowdate
 
 from kamra.authz import require_perm
-from kamra.recreation import as_time, plans_info
+from kamra.recreation import as_time, plans_info, visits_left
 
 SEVERAL = "Memberships (several facilities)"
 
@@ -124,13 +124,13 @@ def _memberships(ctx, paid_only: bool, facility_rule: str) -> list:
 	rows = frappe.get_all(
 		"Recreation Membership", filters=filters,
 		fields=["name", "customer", "customer_name", "plan", "plan_name", "starts_on",
-		        "ends_on", "status", "amount", "paid", "payment_mode", "renewed_from",
+		        "ends_on", "status", "amount", "tax", "paid", "payment_mode", "renewed_from",
 		        "creation"],
 		order_by="starts_on asc, creation asc")
 	plans = plans_info(m.plan for m in rows)
 	out = []
 	for m in rows:
-		m["opens"] = plans.get(m.plan, (0, []))[1]
+		m["opens"] = plans.get(m.plan, (None, []))[1]
 		if ctx.facility:
 			if facility_rule == "only" and m.opens != [ctx.facility]:
 				continue
@@ -178,7 +178,7 @@ def _lines(ctx, guests: bool | None = None) -> list[dict]:
 				"facility": one, "facility_name": names.get(one) if one else _(SEVERAL),
 				"treatment": None, "therapist": None, "item": m.plan_name,
 				"who": m.customer_name, "guest": False, "mode": "Membership",
-				"paid_by": m.payment_mode or "Cash", "amount": flt(m.amount),
+				"paid_by": m.payment_mode or "Cash", "amount": round(flt(m.amount) - flt(m.tax), 2),
 				"ref_doctype": "Recreation Membership", "ref": m.name, "receipt": m.name,
 				"folio": None, "reservation": None,
 			})
@@ -369,19 +369,19 @@ def _expiring(ctx) -> dict:
 		filters["customer"] = ctx.customer
 	rows = frappe.get_all(
 		"Recreation Membership", filters=filters,
-		fields=["name", "customer", "customer_name", "plan", "plan_name", "ends_on",
-		        "status", "visits_used"], order_by="ends_on asc")
+		fields=["name", "customer", "customer_name", "plan", "plan_name", "starts_on",
+		        "ends_on", "status", "visits_used"], order_by="ends_on asc")
 	renewed = set(frappe.get_all("Recreation Membership", pluck="renewed_from",
 	                             filters={"renewed_from": ["in", [r.name for r in rows] or [""]]}))
 	plans = plans_info(m.plan for m in rows)
 	out = []
 	for m in rows:
-		limit, opens = plans.get(m.plan, (0, []))
+		limit, opens = plans.get(m.plan, (None, []))
 		if ctx.facility and opens and ctx.facility not in opens:
 			continue
 		out.append({"ends_on": str(m.ends_on), "customer": m.customer, "who": m.customer_name,
 		            "plan_name": m.plan_name, "status": m.status,
-		            "visits_left": max(limit - cint(m.visits_used), 0) if limit else None,
+		            "visits_left": visits_left(m.name, limit, m.starts_on, m.visits_used),
 		            "renewed": m.name in renewed, "ref": m.name})
 	return {"rows": out, "totals": {"count": len(out),
 	                                "renewed": sum(1 for r in out if r["renewed"])}}

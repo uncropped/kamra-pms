@@ -6,7 +6,7 @@
  *  admits them; the server refuses double bookings. */
 
 import { useCallback, useEffect, useState } from "react"
-import { fmtMoney, locale } from "../lib/money"
+import { fmtMoney, locale, taxLabel } from "../lib/money"
 import { addDays, todayPlus } from "../lib/stay"
 import { call, getCurrentProperty, serverError } from "../lib/api"
 import { listResource } from "../lib/resource"
@@ -42,6 +42,7 @@ interface Visit {
 }
 interface Plan {
   name: string; plan_name: string; period: string; price: number; visit_limit: number; facilities: string[]
+  period_count?: number; limit_per?: string | null; limited_facility?: string | null
   members_allowed?: number
 }
 interface Customer { name: string; full_name: string; phone: string | null }
@@ -833,7 +834,7 @@ function Members({ property, customers, plans, admin, reload, onError, onReceipt
           </select>
           <select className={inputCls} value={plan} onChange={(e) => setPlan(e.target.value)} aria-label={t("Plan")}>
             <option value="">{t("Plan")}</option>
-            {plans.map((p) => <option key={p.name} value={p.name}>{p.plan_name} · {t(p.period)} · {fmtMoney(p.price)}</option>)}
+            {plans.map((p) => <option key={p.name} value={p.name}>{p.plan_name} · {planLength(p, t)} · {fmtMoney(p.price)}</option>)}
           </select>
           <select className={inputCls} value={mode} onChange={(e) => setMode(e.target.value)} aria-label={t("Paid by")} disabled={!!company}>
             {payModes.map((m) => <option key={m} value={m}>{t(m)}</option>)}
@@ -948,6 +949,11 @@ function Members({ property, customers, plans, admin, reload, onError, onReceipt
 
 // ── Membership plans ─────────────────────────────────────────────────────────
 
+/** "Month", or "3 × Month" for a plan that lasts several periods. */
+function planLength(p: Plan, t: (s: string) => string) {
+  return (p.period_count ?? 1) > 1 ? `${p.period_count} × ${t(p.period)}` : t(p.period)
+}
+
 function Plans({ property, plans, facilities, admin, reload, onError }: {
   property: string; plans: Plan[]; facilities: Facility[]; admin: boolean
   reload: () => void; onError: (e: string) => void
@@ -957,6 +963,9 @@ function Plans({ property, plans, facilities, admin, reload, onError }: {
   const [period, setPeriod] = useState("Month")
   const [price, setPrice] = useState("0")
   const [visits, setVisits] = useState("0")
+  const [count, setCount] = useState("1")
+  const [per, setPer] = useState("")
+  const [only, setOnly] = useState("")
   const [people, setPeople] = useState("1")
   const [opens, setOpens] = useState<string[]>([])
   const { busy, run } = useRun(onError, undefined, reload)
@@ -968,7 +977,9 @@ function Plans({ property, plans, facilities, admin, reload, onError }: {
           <li key={p.name} className="rounded-2xl border border-zinc-200 bg-white p-3 text-sm">
             <div className="font-medium">{p.plan_name}</div>
             <div className="text-zinc-500">
-              {t(p.period)} · {fmtMoney(p.price)} · {p.visit_limit ? t("{n} visits", { n: p.visit_limit }) : t("Unlimited visits")}
+              {planLength(p, t)} · {fmtMoney(p.price)} · {p.visit_limit ? t("{n} visits", { n: p.visit_limit }) : t("Unlimited visits")}
+              {p.visit_limit && p.limit_per ? ` ${p.limit_per === "Week" ? t("each week") : t("each month")}` : ""}
+              {p.visit_limit && p.limited_facility ? ` (${facName(p.limited_facility)})` : ""}
             </div>
             <div className="text-zinc-500">{p.facilities.length ? p.facilities.map(facName).join(", ") : t("Every facility")}</div>
             {(p.members_allowed ?? 0) > 1 && <div className="text-zinc-500">{t("Family: covers {n} people", { n: p.members_allowed ?? 0 })}</div>}
@@ -984,12 +995,33 @@ function Plans({ property, plans, facilities, admin, reload, onError }: {
             <select className={inputCls} value={period} onChange={(e) => setPeriod(e.target.value)} aria-label={t("Valid for")}>
               {["Day", "Week", "Month", "Year"].map((p) => <option key={p} value={p}>{t(p)}</option>)}
             </select>
+            <label className="text-xs text-zinc-500">{t("Number of periods (3 with Month: three months)")}
+              <input className={inputCls} inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value)} />
+            </label>
             <label className="text-xs text-zinc-500">{t("Plan price")}
               <input className={inputCls} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
             </label>
             <label className="text-xs text-zinc-500">{t("Visits (10, 20, 30 ... or 0 for unlimited)")}
               <input className={inputCls} inputMode="numeric" value={visits} onChange={(e) => setVisits(e.target.value)} />
             </label>
+            {Number(visits) > 0 && (
+              <>
+                <label className="text-xs text-zinc-500">{t("The visit limit is for")}
+                  <select className={inputCls} value={per} onChange={(e) => setPer(e.target.value)}>
+                    <option value="">{t("The whole membership")}</option>
+                    <option value="Week">{t("each week")}</option>
+                    <option value="Month">{t("each month")}</option>
+                  </select>
+                </label>
+                <label className="text-xs text-zinc-500">{t("The visit limit counts")}
+                  <select className={inputCls} value={only} onChange={(e) => setOnly(e.target.value)}>
+                    <option value="">{t("Every facility")}</option>
+                    {facilities.filter((f) => !opens.length || opens.includes(f.name))
+                      .map((f) => <option key={f.name} value={f.name}>{f.facility_name}</option>)}
+                  </select>
+                </label>
+              </>
+            )}
             <label className="text-xs text-zinc-500">{t("People covered (2 or more: a family plan, visits shared)")}
               <input className={inputCls} inputMode="numeric" value={people} onChange={(e) => setPeople(e.target.value)} />
             </label>
@@ -1009,10 +1041,12 @@ function Plans({ property, plans, facilities, admin, reload, onError }: {
               await call("kamra.recreation.save_plan", {
                 property, plan_name: name, period, price: Number(price) || 0,
                 visit_limit: Number(visits) || 0, facilities: JSON.stringify(opens),
-                members_allowed: Number(people) || 0,
+                members_allowed: Number(people) || 0, period_count: Number(count) || 1,
+                limit_per: Number(visits) > 0 ? per : "", limited_facility: Number(visits) > 0 ? only : "",
               })
               setName("")
               setOpens([])
+              setOnly("")
             })}>
             {t("Add plan")}
           </button>
@@ -1210,7 +1244,7 @@ function Figure({ label, value }: { label: string; value: string }) {
 
 interface ReceiptData {
   number: string; who: string; item: string; date: string; amount: number; tax: number; rounding: number; total: number
-  paid_by: string; note: string
+  paid_by: string; note: string; tax_rate?: number; tax_id?: string | null
   property: { property_name?: string; address?: string; city?: string }
 }
 
@@ -1229,12 +1263,13 @@ function Receipt({ name, onClose }: { name: string; onClose: () => void }) {
       <div className="mt-1 flex justify-between"><span>{r.item}</span><b className="tabular-nums">{fmtMoney(r.amount)}</b></div>
       {r.tax ? (
         <>
-          <div className="flex justify-between"><span>{t("Tax")}</span><span className="tabular-nums">{fmtMoney(r.tax)}</span></div>
+          <div className="flex justify-between"><span>{r.tax_rate ? `${taxLabel()} ${r.tax_rate}%` : t("Tax")}</span><span className="tabular-nums">{fmtMoney(r.tax)}</span></div>
           {r.rounding ? <div className="flex justify-between"><span>{t("Rounding")}</span><span className="tabular-nums">{fmtMoney(r.rounding)}</span></div> : null}
           <div className="flex justify-between"><span>{t("Total")}</span><b className="tabular-nums">{fmtMoney(r.total)}</b></div>
         </>
       ) : null}
       <div className="text-zinc-500">{t("Paid by {v0}", { v0: t(r.paid_by) })}</div>
+      {r.tax_id && <div className="text-xs text-zinc-500">{r.tax_id}</div>}
       <p className="mt-2 text-xs text-zinc-500">{r.note}</p>
       <div className="mt-3 flex gap-3 print:hidden">
         <button type="button" className="underline" onClick={() => window.print()}>{t("Print")}</button>

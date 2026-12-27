@@ -356,7 +356,7 @@ def _post_stay_fee(reservation, folio_name: str, component: str,
 
 def addon_row(property: str, experience: str, qty: float) -> dict | None:
 	"""A Stay Addon row priced from the Experience. Where extras carry the
-	levy, the levy is kept on the row, as it was sold; tax goes on top."""
+	levy, the levy is kept on the row, as it was sold; the row is before tax."""
 	from kamra.pricing import extra_net, listed_reading
 	exp = experience and frappe.db.get_value(
 		"Experience", experience, ["experience_name", "price", "gst_rate", "posts_as"], as_dict=True)
@@ -364,8 +364,9 @@ def addon_row(property: str, experience: str, qty: float) -> dict | None:
 		return None
 	reading = listed_reading(property)
 	rate, levy_percent = float(exp.price or 0), 0
-	if reading["levy_on_extras"]:
+	if reading["levy_on_extras"] or reading["tax_included"]:
 		rate = round(float(extra_net(property, rate, exp.gst_rate or 0, reading)), 6)
+	if reading["levy_on_extras"]:
 		levy_percent = frappe.get_cached_value("Property", property, "room_levy_percent")
 	return {
 		"experience": experience,

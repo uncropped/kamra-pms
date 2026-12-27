@@ -7971,5 +7971,11 @@
   "This property does not charge its levy by guest age.": "Dieser Betrieb berechnet die Abgabe nicht nach Alter der Gäste.",
   "Levies charged to guests as their own lines: {amount}": "Den Gästen separat verrechnete Abgaben: {amount}",
   "{levy}: {amount} is paid out of the room price. Its {tax} is part of the room's, and the profit and loss shows it as a cost.": "{levy}: {amount} wird aus dem Zimmerpreis bezahlt. Die {tax} darauf ist Teil der {tax} auf dem Zimmer; die Erfolgsrechnung zeigt den Betrag als Aufwand.",
-  "Guest nights with an assumed age: {n}. Confirm the ages before you declare.": "Logiernächte mit angenommenem Alter: {n}. Bestätigen Sie das Alter vor der Abrechnung."
+  "Guest nights with an assumed age: {n}. Confirm the ages before you declare.": "Logiernächte mit angenommenem Alter: {n}. Bestätigen Sie das Alter vor der Abrechnung.",
+  "each week": "pro Woche",
+  "each month": "pro Monat",
+  "Number of periods (3 with Month: three months)": "Anzahl Zeiträume (3 bei Monat: drei Monate)",
+  "The visit limit is for": "Das Besuchslimit gilt für",
+  "The whole membership": "Die ganze Mitgliedschaft",
+  "The visit limit counts": "Das Besuchslimit zählt"
 }

@@ -16,6 +16,7 @@ interface Addon {
   category: string
   price: number
   gst_rate: number
+  tax_included?: boolean
   duration: string | null
   description: string | null
 }
@@ -148,7 +149,7 @@ export function GuestSelfServiceCard({ token }: Readonly<{ token: string }>) {
                   <p className="text-sm font-medium">{a.experience_name}</p>
                   <p className="text-xs text-zinc-500">
                     {money(a.price)}
-                    {a.gst_rate > 0 && " " + translate("plus {rate}% tax", { rate: a.gst_rate })}
+                    {a.gst_rate > 0 && !a.tax_included && " " + translate("plus {rate}% tax", { rate: a.gst_rate })}
                     {a.duration && ` · ${a.duration}`}
                   </p>
                   {a.description && <p className="mt-0.5 text-xs text-zinc-400">{a.description}</p>}

@@ -129,6 +129,14 @@ def catalogue_tax_rate(property: str, name: str, given) -> float:
 	return float(given or 0) if float(given or 0) in known else services_tax_rate(pack, property)
 
 
+def list_prices_include_tax(property: str) -> bool:
+	"""Is a price from the hotel's own price list (an add-on, a spa visit,
+	laundry) what the guest pays? Where consumer prices must include the tax
+	(LIST_PRICES_INCLUDE_TAX) it is, as long as the property's rates do too."""
+	return bool(getattr(pack_for(property), "LIST_PRICES_INCLUDE_TAX", False)
+	            and frappe.get_cached_value("Property", property, "rates_include_tax"))
+
+
 def policy_fees_taxed(property: str) -> bool:
 	"""Does a no-show, cancellation or early departure fee carry the room's tax?"""
 	return bool(getattr(pack_for(property), "POLICY_FEES_TAXED", True))

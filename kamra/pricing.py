@@ -888,11 +888,13 @@ def extra_reading(property: str, carries_levy: bool | None = None) -> dict:
 
 def listed_reading(property: str) -> dict:
 	"""How a price typed on a bill or taken from a price list (laundry, an
-	add-on) is read. Tax goes on top of it: "Levy applies to room only" adds
+	add-on) is read. Tax goes on top of it, unless the country's price lists
+	include it (localization.list_prices_include_tax): "Levy applies to room only" adds
 	or leaves out the levy and never changes what such a price means for tax.
 	"Displayed rates include the levy" still says whether the levy already
 	sits inside it."""
-	return {**extra_reading(property), "tax_included": False}
+	from kamra.localization import list_prices_include_tax
+	return {**extra_reading(property), "tax_included": list_prices_include_tax(property)}
 
 
 def extra_net(property: str, price, gst, reading: dict | None = None) -> Decimal:
@@ -913,9 +915,10 @@ def extra_net(property: str, price, gst, reading: dict | None = None) -> Decimal
 
 
 def extra_total(property: str, price, gst, reading: dict) -> Decimal:
-	"""What the guest pays for an extra priced `price` that carries the levy."""
+	"""What the guest pays for an extra priced `price`, with its levy if it carries one."""
 	net = extra_net(property, price, gst, reading)
-	pct = levy_extras_percent(frappe.get_cached_doc("Property", property))
+	pct = levy_extras_percent(frappe.get_cached_doc("Property", property)) \
+		if reading["levy_on_extras"] else Decimal(0)
 	tax = Decimal(1) + _dec(gst) / Decimal(100)
 	levy = net * pct / Decimal(100)
 	return net * tax + levy * (tax if levy_is_taxed(property) else Decimal(1))
@@ -930,11 +933,12 @@ def levy_for_screen(property: str) -> str | None:
 
 
 def offered_extras(property: str, experiences: list) -> list:
-	"""Add-ons for a booking screen. Where extras carry the levy, each also says
+	"""Add-ons for a booking screen. Where extras carry the levy, or the price
+	list includes the tax, each also says
 	what the guest pays for one (`levy_gross`), and what a stay exempt from the
 	levy pays (`exempt_gross`)."""
 	reading = listed_reading(property)
-	if reading["levy_on_extras"]:
+	if reading["levy_on_extras"] or reading["tax_included"]:
 		for extra in experiences:
 			extra["levy_gross"] = float(extra_total(
 				property, extra.get("price") or 0, extra.get("gst_rate") or 0, reading))

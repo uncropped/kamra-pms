@@ -54,6 +54,8 @@ NOTICE_LANGUAGES = ["de", "fr", "en"]
 INVOICE_TITLE = "Rechnung"
 # prices shown to consumers include VAT (Preisbekanntgabeverordnung)
 RATES_INCLUDE_TAX = True
+# and so does the price list: add-ons, massages, spa entries, laundry
+LIST_PRICES_INCLUDE_TAX = True
 # what a guest pays for cancelling or not turning up is damages: no VAT is due
 # (ESTV, MWST-Branchen-Info 08, 8.7)
 POLICY_FEES_TAXED = False
