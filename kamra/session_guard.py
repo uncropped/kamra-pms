@@ -82,7 +82,8 @@ def refuse_disabled_user() -> None:
 	# disabling, re-enabling and deleting the user sweep the rest (end_sessions)
 	sid = frappe.session.sid
 	if sid:
-		frappe.cache.hdel("session", sid)
+		from kamra.csrf import stored_sid
+		frappe.cache.hdel("session", stored_sid(sid))
 	if not frappe.flags.read_only:
 		frappe.db.delete("Sessions", {"user": user})
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the 401 below rolls back the request; the ended sessions must stay ended

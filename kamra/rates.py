@@ -20,7 +20,7 @@ import hashlib
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, date_diff, flt, getdate
+from frappe.utils import add_days, cint, date_diff, flt, getdate, nowdate
 
 from kamra.authz import assert_property_access, require_perm
 from kamra.pricing import price_cache
@@ -92,6 +92,9 @@ def _levy_on_top(property: str) -> bool:
 	prop = frappe.get_cached_doc("Property", property)
 	if levy_is_percent(prop):
 		return flt(prop.get("room_levy_percent")) > 0
+	from kamra import guest_levies
+	if guest_levies.by_age(prop):
+		return any(flt(r.municipal_amount) for r in guest_levies.tariff_on(prop, nowdate()))
 	# a fixed levy (city tax): the property's amount, or a room type's own
 	return flt(prop.get("room_levy_amount")) > 0 or bool(frappe.db.exists(
 		"Room Type", {"property": property, "disabled": 0, "room_levy_amount": (">", 0)}))

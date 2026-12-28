@@ -281,6 +281,8 @@ def book_session(
 	left = cint(sess.capacity) - _taken(sess.name)
 	if party > left:
 		frappe.throw(_("Only {0} places are left on that session.").format(max(left, 0)))
+	from kamra.localization import list_prices_include_tax
+
 	exp = _experience(sess.experience, sess.property)
 	digits = _digits(sess.property)
 	amount = price(exp, adults, children, digits)
@@ -298,10 +300,12 @@ def book_session(
 		if not who:
 			frappe.throw(_("The guest's name is required."))
 		payment = "Unpaid"
-		if amount > 0:
-			from kamra.recreation import bill_tax
+	if amount > 0 and (not reservation or list_prices_include_tax(sess.property)):
+		from kamra.recreation import bill_tax
 
-			tax, rounding = bill_tax(sess.property, "Misc", exp.experience_name, amount, flt(exp.gst_rate))
+		amount, tax, rounding = bill_tax(
+			sess.property, "Misc", exp.experience_name, amount, flt(exp.gst_rate)
+		)
 	doc = frappe.get_doc(
 		{
 			"doctype": "Experience Booking",
@@ -386,10 +390,17 @@ def _take_cash(doc, mode: str, amount: float | None = None) -> None:
 	doc.db_set({"payment": "Paid", "payment_mode": mode or "Cash"})
 
 
+def _room_price(doc) -> float:
+	"""What goes on a hotel guest's bill: the price, with its tax where price
+	lists include it (elsewhere the bill adds it and `tax` is 0 here)."""
+	return flt(flt(doc.amount) + flt(doc.tax), _digits(doc.property))
+
+
 def _post_to_bill(doc, amount: float, label: str) -> None:
 	"""A charge on the hotel guest's bill, priced and taxed like an add-on."""
 	from kamra.api import _check_charge_amount_and_tax, _post_folio_charge
 	from kamra.folio import open_folio
+	from kamra.localization import list_prices_include_tax
 
 	res = frappe.get_doc("Reservation", doc.reservation)
 	if res.status != "Checked In":
@@ -397,7 +408,15 @@ def _post_to_bill(doc, amount: float, label: str) -> None:
 	gst = flt(frappe.db.get_value("Experience", doc.experience, "gst_rate"))
 	_check_charge_amount_and_tax(doc.property, amount, gst)
 	_post_folio_charge(
-		open_folio(res), "Misc", label, amount, gst, reservation=res.name, levy=1, rate_is_final=True
+		open_folio(res),
+		"Misc",
+		label,
+		amount,
+		gst,
+		reservation=res.name,
+		levy=1,
+		rate_is_final=True,
+		tax_inclusive=list_prices_include_tax(doc.property),
 	)
 
 
@@ -441,7 +460,7 @@ def check_in(booking: str, mode: str = "Cash") -> dict:
 	if doc.status not in OPEN:
 		frappe.throw(_("That booking is already {0}.").format(_(doc.status).lower()))
 	if doc.payment == "Charge to room" and not doc.posted and flt(doc.amount) > 0:
-		_post_to_bill(doc, flt(doc.amount), _label(doc))
+		_post_to_bill(doc, _room_price(doc), _label(doc))
 		doc.db_set("posted", 1)
 	elif doc.payment == "Unpaid" and _total(doc) > 0:
 		_take_cash(doc, mode)
@@ -458,7 +477,7 @@ def _cancel(doc, no_show: bool) -> None:
 	pct = flt(exp.no_show_fee_percent) if late else 0
 	digits = _digits(doc.property)
 	if doc.payment == "Charge to room":
-		fee = flt(flt(doc.amount) * pct / 100, digits)
+		fee = flt(_room_price(doc) * pct / 100, digits)
 		# a guest not yet in-house has no open bill: the fee stays on the booking
 		if fee > 0 and frappe.db.get_value("Reservation", doc.reservation, "status") == "Checked In":
 			_post_to_bill(doc, fee, _("Cancellation fee: {0}").format(doc.experience_name))
@@ -547,7 +566,7 @@ def _earned(b) -> float:
 	"""What a booking brought in: the price once they came or paid, the fee
 	when cancelled late. Tax is the government's, not revenue."""
 	if b.status in ("Cancelled", "No Show"):
-		if b.payment == "Charge to room":
+		if b.payment == "Charge to room" and not flt(b.tax):
 			return flt(b.cancel_fee)
 		# a walk-in's fee includes tax: take the price share of it
 		gross = flt(b.amount) + flt(b.tax) + flt(b.rounding)

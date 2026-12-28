@@ -9,8 +9,11 @@
   "facility",
   "facilities",
   "period",
+  "period_count",
   "price",
   "visit_limit",
+  "limit_per",
+  "limited_facility",
   "members_allowed",
   "visit_limit_per"
  ],
@@ -52,6 +55,12 @@
    "in_list_view": 1
   },
   {
+   "default": "1",
+   "fieldname": "period_count",
+   "fieldtype": "Int",
+   "label": "Number of periods"
+  },
+  {
    "fieldname": "price",
    "fieldtype": "Currency",
    "label": "Price",
@@ -64,6 +73,20 @@
    "label": "Visit limit",
    "default": "0",
    "description": "0 means no limit during the period."
+  },
+  {
+   "description": "Blank: the limit is for the whole membership",
+   "fieldname": "limit_per",
+   "fieldtype": "Select",
+   "label": "Limit is for each",
+   "options": "\nWeek\nMonth"
+  },
+  {
+   "description": "Blank: every visit counts. Otherwise the plan's other facilities are unlimited",
+   "fieldname": "limited_facility",
+   "fieldtype": "Link",
+   "label": "Limit counts only",
+   "options": "Recreation Facility"
   },
   {
    "fieldname": "members_allowed",
@@ -82,7 +105,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-25 12:00:00.000000",
+ "modified": "2026-12-28 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Recreation Plan",

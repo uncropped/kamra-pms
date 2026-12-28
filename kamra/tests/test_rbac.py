@@ -206,7 +206,8 @@ class RbacTestCase(IntegrationTestCase):
 		from kamra import assistant
 		from kamra.mcp_tools import TOOLS, allowed_tools, resolve_endpoint, tool_allowed
 		ungated = {s.name for s in TOOLS
-		           if not getattr(resolve_endpoint(s.dotted), "_kamra_perm", None)}
+		           if not getattr(resolve_endpoint(s.dotted), "_kamra_perm", None)
+		           and not getattr(resolve_endpoint(s.dotted), "_kamra_roles", None)}
 		self.assertEqual({s.name for s in allowed_tools(roles={ROLE})}, ungated)
 		_grant(*TICKETS)
 		want = {s.name for s in TOOLS

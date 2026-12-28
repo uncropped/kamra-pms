@@ -43,6 +43,11 @@ class Property(Document):
 		self._validate_short_code()
 		self._validate_booking_language()
 		self._validate_tracking_ids()
+		if self.gstin and (self.has_value_changed("gstin") or self.has_value_changed("country")):
+			from kamra.localization import pack_for_country, valid_tax_id
+			self.gstin = valid_tax_id(pack_for_country(self.country), self.gstin)
+		from kamra.guest_levies import validate_categories
+		validate_categories(self)
 		# setup, Settings and the booking engine all save the hotel's phone
 		# here: read it with the hotel's own country (#468), as typed if not
 		if self.phone and (self.is_new() or self.has_value_changed("phone")

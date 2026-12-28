@@ -43,6 +43,13 @@ def _fnb_gst(property):
 	return pack_for(property).fnb_tax_rate(property)
 
 
+def _meal_gst(property, code=None):
+	"""The tax on a stay's meal plan: some countries tax breakfast with the
+	room (localization.meal_plan_tax_rate)."""
+	from kamra.localization import meal_plan_tax_rate, pack_for
+	return meal_plan_tax_rate(pack_for(property), property, code)
+
+
 def _recalculate(folio):
 	charges = tax = Decimal(0)
 	for c in folio.charges:
@@ -75,7 +82,11 @@ def open_folio(reservation) -> str:
 	existing = frappe.db.get_value(
 		"Folio", {"reservation": reservation.name, "folio_type": "Guest"}
 	)
+	# a fee in place of the stay: the booking's extras and voucher stay off
+	fee_only = reservation.flags.get("policy_fee_only")
 	if existing:
+		if fee_only:
+			return existing
 		_post_addons(reservation, existing)
 		_post_pet_charge(reservation, existing)
 		return existing
@@ -87,7 +98,7 @@ def open_folio(reservation) -> str:
 		"status": "Open",
 		"opened_on": now_datetime(),
 	})
-	if reservation.discount_amount:
+	if reservation.discount_amount and not fee_only:
 		folio.append("charges", {
 			"posting_date": nowdate(),
 			"charge_type": "Discount",
@@ -113,6 +124,8 @@ def open_folio(reservation) -> str:
 	_recalculate(folio)
 	from kamra.ledger import save_folio
 	save_folio(folio)
+	if fee_only:
+		return folio.name
 	if reservation.flags.get("carried_forward"):
 		# an in-house guest moved over at go-live: the old system billed
 		# the one-time fees, and they arrive inside the opening balance
@@ -284,7 +297,8 @@ def _post_stay_fee(reservation, folio_name: str, component: str,
                    charge_type: str, description: str, fallback: float):
 	"""Post a one-time stay fee at the amount and tax in the booking's quote
 	snapshot, so a later price change never re-bills the guest. Without a
-	snapshot line it posts `fallback` untaxed. Idempotent per folio."""
+	snapshot line it posts `fallback`, untaxed unless the country fixes the
+	fee's rate. Idempotent per folio."""
 	amount = 0.0
 	tax_rate = 0.0
 	snap = getattr(reservation, "quote_snapshot", None)
@@ -302,10 +316,13 @@ def _post_stay_fee(reservation, folio_name: str, component: str,
 	reading = booking_reading(reservation)
 	if amount <= 0 and fallback > 0:
 		amount = fallback
-		if reading["levy_on_extras"]:
-			# the property's fee is the shown price: take the levy out of it
+		from kamra.localization import charge_tax_rate, pack_for
+		tax_rate = charge_tax_rate(pack_for(reservation.property), reservation.property,
+		                           charge_type, description, 0, 0, True) or 0.0
+		if reading["levy_on_extras"] or tax_rate:
+			# the property's fee is the shown price: take the levy and tax out of it
 			from kamra.pricing import extra_net
-			amount = round(float(extra_net(reservation.property, fallback, 0,
+			amount = round(float(extra_net(reservation.property, fallback, tax_rate,
 			                               reading)), 6)
 	if amount <= 0:
 		return
@@ -339,7 +356,7 @@ def _post_stay_fee(reservation, folio_name: str, component: str,
 
 def addon_row(property: str, experience: str, qty: float) -> dict | None:
 	"""A Stay Addon row priced from the Experience. Where extras carry the
-	levy, the levy is kept on the row, as it was sold; tax goes on top."""
+	levy, the levy is kept on the row, as it was sold; the row is before tax."""
 	from kamra.pricing import extra_net, listed_reading
 	exp = experience and frappe.db.get_value(
 		"Experience", experience, ["experience_name", "price", "gst_rate", "posts_as"], as_dict=True)
@@ -347,8 +364,9 @@ def addon_row(property: str, experience: str, qty: float) -> dict | None:
 		return None
 	reading = listed_reading(property)
 	rate, levy_percent = float(exp.price or 0), 0
-	if reading["levy_on_extras"]:
+	if reading["levy_on_extras"] or reading["tax_included"]:
 		rate = round(float(extra_net(property, rate, exp.gst_rate or 0, reading)), 6)
+	if reading["levy_on_extras"]:
 		levy_percent = frappe.get_cached_value("Property", property, "room_levy_percent")
 	return {
 		"experience": experience,
@@ -1132,7 +1150,7 @@ def post_room_night(reservation, date, folios=None) -> bool:
 				"qty": 1,
 				"rate": meal_amount,
 				"amount": meal_amount,
-				"gst_rate": _fnb_gst(reservation.property),
+				"gst_rate": _meal_gst(reservation.property, mp.code),
 				"auto_posted": 1,
 			}, reading)
 
@@ -1149,6 +1167,10 @@ def _post_room_levy(folios, reservation, date, night_rate):
 
 	from kamra.ledger import calc_digits
 	from kamra.pricing import fixed_levy_night, levy_digits, levy_is_percent, levy_people
+	from kamra import guest_levies
+	if guest_levies.by_age(frappe.get_cached_doc("Property", reservation.property)):
+		# an exempt stay too: its guest nights are still declared
+		return guest_levies.post_night(folios, reservation, date)
 	if reservation.get("levy_exempt"):
 		return  # quoted without it, a % levy as much as a fixed one
 	prop = frappe.get_cached_doc("Property", reservation.property)
@@ -1776,33 +1798,79 @@ def share_charges(from_folio: str, charge_rows: list, to_folios: list,
 	return {"lines": len(charge_rows), "moved": float(moved)}
 
 
+def policy_fee_tax_rate(reservation) -> float:
+	"""The tax on a no-show or cancellation fee: the room's, or none where the
+	country treats the fee as damages."""
+	from kamra.localization import policy_fees_taxed
+	return _room_gst(reservation) if policy_fees_taxed(reservation.property) else 0.0
+
+
+def _untaxed_fee_total(reservation) -> float | None:
+	"""Where the fee carries no tax, the whole stay as the guest was to pay it,
+	without the levies by guest age: nobody stayed, so none is due. None where
+	the fee is taxed and is worked out before tax."""
+	from frappe.utils import date_diff
+
+	from kamra.localization import policy_fees_taxed
+	if policy_fees_taxed(reservation.property):
+		return None
+	levy = sum(reservation._fixed_levy_money(
+		date_diff(reservation.check_out_date, reservation.check_in_date),
+		_room_gst(reservation)))
+	from kamra.ledger import calc_digits
+	return max(0.0, round(float(reservation.amount_after_tax or 0) - levy, calc_digits(reservation.property)))
+
+
 def percent_fee(reservation, pct: float) -> float:
 	"""₹ for a cancellation band expressed as a percentage of the stay.
 
 	A tiered policy says "half back between three and seven days", which is
 	neither one night nor the whole stay, so it cannot be said with a fee
-	basis. Pre-tax; GST rides on the folio line.
+	basis. Pre-tax; GST rides on the folio line. Where the fee is untaxed it
+	is the same share of what the guest was to pay.
 	"""
 	from kamra.ledger import calc_digits
-	return round(float(reservation.amount_before_tax or 0)
-	             * float(pct) / 100.0, calc_digits(reservation.property))
+	whole = _untaxed_fee_total(reservation)
+	if whole is None:
+		whole = float(reservation.amount_before_tax or 0)
+	return round(whole * float(pct) / 100.0, calc_digits(reservation.property))
 
 
 def policy_fee(reservation, basis: str, pct: float | None = None) -> float:
 	"""₹ for a cancellation/no-show fee basis: 'First Night' or
-	'Full Stay' (pre-tax; GST rides on the folio line).
+	'Full Stay' (pre-tax; GST rides on the folio line). Where the country
+	does not tax the fee, it is the price with its tax: the guest pays the same.
 
 	`pct` defers to percent_fee(), so a caller holding a tiered band can use
 	the one entry point the posting path already calls.
 	"""
 	if pct is not None:
 		return percent_fee(reservation, pct)
+	from kamra.localization import policy_fees_taxed
 	if basis == "First Night":
-		return float(_nightly_room_rate(reservation,
-		                                reservation.check_in_date))
+		rate = float(_nightly_room_rate(reservation, reservation.check_in_date))
+		if policy_fees_taxed(reservation.property):
+			return rate
+		return round(rate * (1 - voucher_room_share(reservation))
+		             * (1 + _room_gst(reservation) / 100), 2)
 	if basis == "Full Stay":
-		return float(reservation.amount_before_tax or 0)
+		whole = _untaxed_fee_total(reservation)
+		return float(reservation.amount_before_tax or 0) if whole is None else whole
 	return 0.0
+
+
+def _void_booked_lines(folio_name: str, reservation) -> None:
+	"""Take the voucher, pet, cleaning and pre-booked extra lines off a bill
+	whose guest never came: the untaxed fee stands in for the whole stay."""
+	folio = frappe.get_doc("Folio", folio_name)
+	gone = voided_rows(folio)
+	extras = {a.description or a.experience for a in reservation.get("addons") or []}
+	rows = [c.name for c in folio.charges
+	        if c.auto_posted and not c.get("reversal_of") and not gone.get(c.name)
+	        and (c.charge_type in ("Discount", "Pet Charge", "Cleaning Fee")
+	             or (c.charge_type == "Misc" and c.description in extras))]
+	for row in rows:
+		void_charge(folio_name, row, "The guest did not stay")
 
 
 def post_policy_fee(reservation, basis: str, label: str,
@@ -1820,12 +1888,21 @@ def post_policy_fee(reservation, basis: str, label: str,
 	amount = policy_fee(reservation, basis, pct=pct)
 	if amount <= 0:
 		return 0.0
-	folio = frappe.get_doc("Folio", open_folio(reservation))
+	from kamra.localization import policy_fees_taxed
+	taxed = policy_fees_taxed(reservation.property)
+	reservation.flags.policy_fee_only = not taxed
+	try:
+		folio = frappe.get_doc("Folio", open_folio(reservation))
+	finally:
+		reservation.flags.policy_fee_only = False
 	if folio.status == "Closed":
 		return 0.0
 	already = any(c.description == label for c in folio.charges)
 	if already:
 		return 0.0
+	if not taxed:
+		_void_booked_lines(folio.name, reservation)
+		folio.reload()
 	if not posting_date:
 		from kamra.business_date import get_business_date
 		posting_date = get_business_date(reservation.property)
@@ -1837,7 +1914,7 @@ def post_policy_fee(reservation, basis: str, label: str,
 		"qty": 1,
 		"rate": amount,
 		"amount": amount,
-		"gst_rate": _room_gst(reservation),
+		"gst_rate": policy_fee_tax_rate(reservation),
 		"auto_posted": 1,
 	})
 	_recalculate(folio)
@@ -2121,6 +2198,8 @@ def cancel_invoice(folio_name: str, reason: str) -> dict:
 	from kamra import localization as loc
 	loc.on_invoice_cancelled(loc.pack_for(folio.property), folio.name, old,
 	                         reason.strip())
+	from kamra.guest_levies import correct_reopened
+	correct_reopened(folio)
 	return {"cancelled": old, "folio": folio.name}
 
 
@@ -2222,7 +2301,7 @@ def settle_no_show_credit(res, action: str, reason: str, mode: str | None = None
 	else:
 		from kamra.api import _pin_guard, _post_folio_charge
 		_pin_guard(folio, pin)
-		gst = Decimal(str(_room_gst(res)))
+		gst = Decimal(str(policy_fee_tax_rate(res)))
 		# pre-tax so that amount + tax is the credit; what rounding leaves
 		# (under a cent) is inside close_folio's tolerance
 		pre = (Decimal(str(credit)) * 100 / (100 + gst)).quantize(

@@ -27,7 +27,11 @@ the row of sections sideways.
    facility. A monthly plan bought on the 15th runs through the 14th;
    bought on 31 January, through the last day of February. For a
    family plan, enter the **People covered** (2 or more, the holder
-   included).
+   included). For a plan of several months, enter the **Number of
+   periods** and the price for all of them. A visit limit can be for the
+   whole membership, or for each week or month of it, counted from its
+   first day; and it can count one facility only, so a plan can give
+   unlimited fitness and two spa entries a month.
 3. **Spa:** on **Treatments & therapists**, add each **treatment**
    (name, minutes, price and its **Treatment room**) and each
    **therapist**. Give a treatment a **Category** (Massage, Face, ...)
@@ -90,7 +94,8 @@ rounding, when you round bill totals). It is a receipt, not a tax
 invoice.
 
 A guest comes in free (tick **Complimentary**) or on the folio at the
-session price, with the tax on services added, as for laundry. A
+session price, with the tax on services added, as for laundry (in
+Switzerland the listed price already includes it). A
 customer's membership is used when it opens this facility: a plan for
 this facility before an every-facility plan, and the one ending soonest
 first. A plan with a visit limit stops covering once it is used up, and

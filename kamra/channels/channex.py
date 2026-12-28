@@ -286,6 +286,9 @@ def parse_webhook(conn, payload) -> list[dict]:
 			"check_out": room.get("checkout_date") or body.get("departure_date"),
 			"adults": int(occ.get("adults") or 2),
 			"children": int(occ.get("children") or 0),
+			"infants": occ.get("infants") or 0,  # read by channel_manager, which takes any value
+			# listed when there are children, though not every OTA sends them
+			"child_ages": occ.get("ages") or [],
 			"guest_name": " ".join(filter(None, [customer.get("name"),  # nosemgrep: frappe-no-functional-code -- filter(None, ...) drops empty parts; equivalent to a comprehension
 			                                     customer.get("surname")]))
 			              or "OTA Guest",

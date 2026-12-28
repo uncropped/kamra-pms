@@ -5,13 +5,17 @@ import frappe.auth
 from frappe.utils import now_datetime
 
 from kamra import session_guard
+from kamra.csrf import stored_sid
 from kamra.tests.audit_fixtures import AuditTestCase, ensure_user
 
 USER = "ut.sessguard@example.com"
+SID = {}  # a session as it is stored -> the id its browser holds
 
 
 def _open_sessions(user: str, n: int) -> list[str]:
-	sids = [frappe.generate_hash(length=20) for _ in range(n)]
+	browser = [frappe.generate_hash(length=20) for _ in range(n)]
+	SID.update({stored_sid(sid): sid for sid in browser})
+	sids = [stored_sid(sid) for sid in browser]
 	for sid in sids:
 		frappe.db.sql("insert into `tabSessions` (sid, user, lastupdate, sessiondata) values (%s, %s, %s, '{}')",
 		              (sid, user, now_datetime()))
@@ -56,7 +60,7 @@ class SessionGuardTest(AuditTestCase):
 		self.sids = _open_sessions(USER, 3)
 		frappe.db.set_value("User", USER, "enabled", 0)   # no doc hooks on this path
 		frappe.set_user(USER)  # nosemgrep: frappe-setuser -- test fixture
-		frappe.session.sid = self.sids[0]
+		frappe.session.sid = SID[self.sids[0]]
 		with self.assertRaises(frappe.AuthenticationError):
 			frappe.auth.validate_auth_via_hooks()          # the way Frappe runs it per request
 		self.assertEqual(_count(USER), 0)
@@ -66,7 +70,7 @@ class SessionGuardTest(AuditTestCase):
 		self.sids = _open_sessions(USER, 1)
 		frappe.db.set_value("User", USER, "enabled", 0)
 		frappe.set_user(USER)  # nosemgrep: frappe-setuser -- test fixture
-		frappe.session.sid = self.sids[0]   # the refused request's own session
+		frappe.session.sid = SID[self.sids[0]]   # the refused request's own session
 		frappe.flags.read_only = True
 		try:
 			with self.assertRaises(frappe.AuthenticationError):

@@ -23,6 +23,9 @@ existing pack keeps working untouched:
 Optional, for a stay long enough to be exempt from room tax (the US
 permanent-resident rule): long_stay_exempt(property, nights) -> bool
 
+Optional: POLICY_FEES_TAXED = False where a no-show or late-cancellation fee
+is damages, not the price of a stay (default: taxed as the room)
+
 Optional country integrations - absent means "not offered in this country",
 and the accessors refuse rather than fall back to another country's:
   PAYMENT_GATEWAYS = [...]; payment_provider(gateway) -> module
@@ -88,6 +91,62 @@ def services_tax_rate(pack, property: str | None) -> float:
 	if fn:
 		return float(fn(property))
 	return float(pack.fnb_tax_rate(property))
+
+
+def meal_plan_tax_rate(pack, property: str | None, code: str | None) -> float:
+	"""The tax on a meal plan billed with a stay: the F&B rate, unless the pack
+	taxes some plans with the room (meal_plan_tax_rate, e.g. Swiss breakfast)."""
+	fn = getattr(pack, "meal_plan_tax_rate", None)
+	return float(fn(property, code) if fn else pack.fnb_tax_rate(property))
+
+
+def pet_tax_rate(pack, property: str | None, room_rate) -> float:
+	"""The tax on a pet charge: the room's, unless the pack taxes it apart."""
+	fn = getattr(pack, "pet_tax_rate", None)
+	return float(fn(property) if fn else room_rate)
+
+
+def charge_tax_rate(pack, property: str, charge_type: str, description: str,
+                    is_alcohol, provided, has_stay: bool) -> float | None:
+	"""The rate the country fixes for a posted charge, for a pack with its own
+	rules (charge_tax_rate); None leaves it to api._resolve_charge_gst."""
+	fn = getattr(pack, "charge_tax_rate", None)
+	return fn(property, charge_type, description, is_alcohol, provided,
+	          has_stay) if fn else None
+
+
+def catalogue_tax_rate(property: str, name: str, given) -> float:
+	"""The tax rate an add-on or a venue keeps on its card. Where the country
+	fixes it by what is sold (charge_tax_rate) that rate wins, and one the
+	country does not have becomes its services rate; elsewhere as given."""
+	pack = pack_for(property)
+	if not getattr(pack, "charge_tax_rate", None):
+		return float(given or 0)
+	own = charge_tax_rate(pack, property, "Misc", name, 0, given, True)
+	if own is not None:
+		return own
+	known = [float(r) for r in pack.tax_rate_options(property)]
+	return float(given or 0) if float(given or 0) in known else services_tax_rate(pack, property)
+
+
+def list_prices_include_tax(property: str) -> bool:
+	"""Is a price from the hotel's own price list (an add-on, a spa visit,
+	laundry) what the guest pays? Where consumer prices must include the tax
+	(LIST_PRICES_INCLUDE_TAX) it is, as long as the property's rates do too."""
+	return bool(getattr(pack_for(property), "LIST_PRICES_INCLUDE_TAX", False)
+	            and frappe.get_cached_value("Property", property, "rates_include_tax"))
+
+
+def policy_fees_taxed(property: str) -> bool:
+	"""Does a no-show, cancellation or early departure fee carry the room's tax?"""
+	return bool(getattr(pack_for(property), "POLICY_FEES_TAXED", True))
+
+
+def valid_tax_id(pack, value: str) -> str:
+	"""The property's own tax number, checked and written the country's way by
+	a pack that knows how (validate_tax_id); as typed otherwise."""
+	fn = getattr(pack, "validate_tax_id", None)
+	return fn(value) if fn and value else value
 
 
 def store_id_number(pack, id_type: str | None, value: str | None) -> str | None:

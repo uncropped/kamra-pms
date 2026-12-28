@@ -1966,14 +1966,15 @@ def no_show_preview(reservation: str):
 	what is already paid, and the credit left for the guest afterwards with
 	the property's default for it (refund or keep)."""
 	from kamra import no_show
-	from kamra.folio import _room_gst, policy_fee
+	from kamra.folio import policy_fee, policy_fee_tax_rate
 	res, _bd = _no_show_target(reservation)
 	pol = no_show.policy(res.property)
 	d = no_show.fee_decision(res, pol)
 	from kamra.ledger import calc_digits
 	digits = calc_digits(res.property)
 	fee = flt(policy_fee(res, pol.charge), digits) if d.fee == "charge" else 0.0
-	fee_total = flt(fee * (1 + flt(_room_gst(res)) / 100), digits) if fee else 0.0
+	tax_rate = flt(policy_fee_tax_rate(res))
+	fee_total = flt(fee * (1 + tax_rate / 100), digits) if fee else 0.0
 	one_night = flt(policy_fee(res, "First Night"), digits)
 	balance = flt(frappe.db.get_value(
 		"Folio", {"reservation": res.name, "folio_type": "Guest",
@@ -1990,7 +1991,8 @@ def no_show_preview(reservation: str):
 		"fee_amount": fee, "fee_total": fee_total,
 		# "Charge one night" / "Keep first night": the booked first night
 		"one_night_amount": one_night,
-		"one_night_total": flt(one_night * (1 + flt(_room_gst(res)) / 100), digits),
+		"one_night_total": flt(one_night * (1 + tax_rate / 100), digits),
+		"fee_taxed": tax_rate > 0,
 		"balance": balance,
 		"paid": paid,
 		"credit_after": flt(max(0.0, -(balance + fee_total)), digits),

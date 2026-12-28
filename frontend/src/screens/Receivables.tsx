@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { ArrowLeft, ChevronDown, Plus, Printer } from "lucide-react"
 import { call, getCurrentProperty } from "../lib/api"
+import { useFixedTax } from "../lib/fixedTax"
 import { listResource, serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
@@ -1128,7 +1129,7 @@ function AccountSetup(props: { acc?: Account; onClose: () => void; onSaved: (acc
 
 // ── new invoice ─────────────────────────────────────────────────────────────
 
-type Line = { charge_type: string; description: string; amount: string; qty: string; gst_rate: number }
+type Line = { charge_type: string; description: string; amount: string; qty: string; gst_rate: number | null }
 
 function NewInvoice(props: { acc: Account; onClose: () => void; onCreated: (invoice: string) => void }) {
   useUILanguage()
@@ -1143,7 +1144,7 @@ function NewInvoice(props: { acc: Account; onClose: () => void; onCreated: (invo
 
   useEffect(() => {
     void loadLocale().then((l) =>
-      setLines([{ charge_type: "Misc", description: "", amount: "", qty: "1", gst_rate: l.tax_rates[0] ?? 0 }]))
+      setLines([{ charge_type: "Misc", description: "", amount: "", qty: "1", gst_rate: l.tax_rates.length === 1 ? l.tax_rates[0] : null }]))
     listResource("Transaction Code", {
       fields: ["code", "description", "charge_type"],
       filters: [["charge_type", "in", BILLABLE.join(",")]], limit: 200, orderBy: "code asc",
@@ -1156,13 +1157,13 @@ function NewInvoice(props: { acc: Account; onClose: () => void; onCreated: (invo
       .catch(() => undefined)
   }, [])
 
-  // the server taxes food & beverage at the hotel's rate whatever is picked
-  const fnbRate = (l: Line) => {
-    const text = `${l.charge_type} ${l.description}`.toLowerCase()
-    return loc.fnb_tax_rate != null && (loc.fnb_charge_words ?? []).some((w) => text.includes(w))
-      ? Number(loc.fnb_tax_rate) : null
-  }
-  const rateOf = (l: Line) => fnbRate(l) ?? l.gst_rate
+  // the server sets some rates whatever is picked (food & drink, and what the
+  // country's law fixes); the desk picks the others
+  const setRates = useFixedTax(lines.map((l) => ({
+    property: getCurrentProperty(), charge_type: l.charge_type,
+    description: l.description, has_stay: false })))
+  const setRate = (l: Line) => setRates[lines.indexOf(l)] ?? null
+  const rateOf = (l: Line) => setRate(l) ?? l.gst_rate ?? 0
   const net = (l: Line) => toMoney((Number(l.amount) || 0) * (Number(l.qty) || 0))
   const subtotal = lines.reduce((s, l) => s + net(l), 0)
   const tax = lines.reduce((s, l) => s + toMoney(net(l) * rateOf(l) / 100), 0)
@@ -1174,6 +1175,7 @@ function NewInvoice(props: { acc: Account; onClose: () => void; onCreated: (invo
     : lines.some((l) => !l.description.trim()) ? "Every line needs a description."
     : lines.some((l) => !(Number(l.amount) > 0)) ? "Every line needs a price above zero."
     : lines.some((l) => !(Number(l.qty) >= 1) || !Number.isInteger(Number(l.qty))) ? "Quantity is a whole number, 1 or more."
+    : lines.some((l) => setRate(l) == null && l.gst_rate == null) ? "Every line needs a tax rate."
     : null
 
   const submit = async () => {
@@ -1249,7 +1251,7 @@ function NewInvoice(props: { acc: Account; onClose: () => void; onCreated: (invo
             </thead>
             <tbody>
               {lines.map((l, i) => {
-                const fnb = fnbRate(l)
+                const fixed = setRate(l)
                 return (
                   <tr key={i} className="border-t border-zinc-100 align-top">
                     <td className="py-2 pr-2">
@@ -1270,10 +1272,11 @@ function NewInvoice(props: { acc: Account; onClose: () => void; onCreated: (invo
                         value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} />
                     </td>
                     <td className="py-2 pr-2">
-                      <select className={field} value={fnb ?? l.gst_rate} disabled={fnb != null}
-                        title={fnb != null ? translate("Food & beverage is taxed at the hotel's F&B rate") : undefined}
+                      <select className={field} value={fixed ?? l.gst_rate ?? ""} disabled={fixed != null}
+                        title={fixed != null ? translate("The tax rules set this rate for what is charged.") : undefined}
                         onChange={(e) => set(i, { gst_rate: Number(e.target.value) })}>
-                        {Array.from(new Set([...loc.tax_rates, ...(fnb != null ? [fnb] : [])])).map((r) =>
+                        {fixed == null && l.gst_rate == null && <option value="" disabled>{translate("Pick {tax} rate", { tax: taxLabel() })}</option>}
+                        {Array.from(new Set([...loc.tax_rates, ...(fixed != null ? [fixed] : [])])).map((r) =>
                           <option key={r} value={r}>{r}%</option>)}
                       </select>
                     </td>
@@ -1291,7 +1294,7 @@ function NewInvoice(props: { acc: Account; onClose: () => void; onCreated: (invo
           </table>
         </div>
         <Button variant="outline" onClick={() =>
-          setLines((cur) => [...cur, { charge_type: "Misc", description: "", amount: "", qty: "1", gst_rate: cur[cur.length - 1]?.gst_rate ?? 0 }])}>
+          setLines((cur) => [...cur, { charge_type: "Misc", description: "", amount: "", qty: "1", gst_rate: cur[cur.length - 1]?.gst_rate ?? null }])}>
           <Plus className="size-4" />{translate("Add line")}
         </Button>
 

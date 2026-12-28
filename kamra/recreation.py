@@ -39,18 +39,18 @@ SPA_CHARGE = {"Spa", "Sauna", "Steam", "Yoga", "Pool"}
 DESK = ("Front Desk", "Hotel Admin", "F&B Manager")
 
 
-def _end(start, period: str):
-	"""Last day the membership is valid, inclusive. A month bought on the
+def _end(start, period: str, count: int = 1):
+	"""Last day the membership is valid, inclusive, `count` periods long. A month bought on the
 	15th runs through the 14th; when the anniversary day does not exist
 	(31 Jan + a month) it runs through the last day of that month."""
 	start = getdate(start)
 	if period == "Day":
-		return start
+		return add_days(start, count - 1)
 	if period == "Week":
-		return add_days(start, 6)
+		return add_days(start, 7 * count - 1)
 	if period not in ("Month", "Year"):
 		frappe.throw(_("Unknown membership period."))
-	anniversary = getdate(add_months(start, 1 if period == "Month" else 12))
+	anniversary = getdate(add_months(start, count * (1 if period == "Month" else 12)))
 	return add_days(anniversary, -1) if anniversary.day == start.day else anniversary
 
 
@@ -115,8 +115,9 @@ def _visit_charge(fac, treatment=None) -> tuple[str, str, float]:
 	        services_tax_rate(pack_for(fac.property), fac.property))
 
 
-def _walk_in_tax(fac, price: float, treatment=None) -> tuple[float, float]:
-	"""(tax, rounding): what a walk-in pays on top of `price`. The tax is the
+def _walk_in_tax(fac, price: float, treatment=None) -> tuple[float, float, float]:
+	"""(price before tax, tax, rounding) of a visit listed at `price`: the three
+	add up to what a walk-in pays. The tax is the
 	lines the same visit puts on a guest's bill (the tax on services, and the
 	levy where extras carry one), added up on an unsaved bill as a bill adds
 	them; the rounding is the bill's own rounding line, kept apart so the
@@ -128,20 +129,24 @@ def _walk_in_tax(fac, price: float, treatment=None) -> tuple[float, float]:
 
 
 def bill_tax(property: str, charge_type: str, label: str, price: float,
-             gst_rate: float) -> tuple[float, float]:
-	"""(tax, rounding) a guest's bill adds to one `price` line at `gst_rate`,
-	the levy included where extras carry one; for money taken off a bill."""
+             gst_rate: float) -> tuple[float, float, float]:
+	"""(net, tax, rounding) a guest's bill has for one `price` line at `gst_rate`,
+	the levy included where extras carry one; for money taken off a bill. The
+	tax is inside `price` where price lists include it, on top elsewhere."""
 	from kamra.folio import _recalculate, add_extra_lines
 	from kamra.ledger import calc_digits
+	from kamra.localization import list_prices_include_tax
+	tax_in = list_prices_include_tax(property)
 	bill = frappe.get_doc({"doctype": "Folio", "property": property, "folio_type": "House"})
 	add_extra_lines(bill, {
 		"posting_date": nowdate(), "charge_type": charge_type, "description": label,
 		"qty": 1, "rate": price, "amount": price, "gst_rate": gst_rate,
-	}, levy=1)
+	}, levy=1, tax_included=tax_in)
 	_recalculate(bill)
 	digits = calc_digits(property)
 	rounding = flt(bill.get("rounding_adjustment"), digits)
-	return flt(bill.grand_total - rounding - price, digits), rounding
+	net = flt(bill.charges[0].amount, digits) if tax_in else price
+	return net, flt(bill.grand_total - rounding - net, digits), rounding
 
 
 def plan_facilities(plan: str) -> list[str]:
@@ -152,9 +157,57 @@ def plan_facilities(plan: str) -> list[str]:
 	return sorted({*rows, *([one] if one else [])})
 
 
+def _plan_tax(property: str, amount: float) -> float:
+	"""The tax inside a membership's price, where price lists include it."""
+	from kamra.localization import list_prices_include_tax, pack_for, services_tax_rate
+	if not list_prices_include_tax(property):
+		return 0.0
+	rate = services_tax_rate(pack_for(property), property)
+	return round(flt(amount) * rate / (100 + rate), 2)
+
+
+def _counted_from(starts_on, limit_per: str | None, today):
+	"""First day of the week or month a plan's limit is counted in, both
+	reckoned from the membership's first day; None counts the whole of it."""
+	start, today = getdate(starts_on), getdate(today)
+	if limit_per == "Week":
+		return add_days(start, max((today - start).days, 0) // 7 * 7)
+	if limit_per == "Month":
+		n = max((today.year - start.year) * 12 + today.month - start.month, 0)
+		if n and getdate(add_months(start, n)) > today:
+			n -= 1
+		return getdate(add_months(start, n))
+	return None
+
+
+def visits_left(membership: str, plan, starts_on, visits_used, today=None,
+                customer: str | None = None) -> int | None:
+	"""Visits the limit still allows today; None without a limit. `plan` has
+	the PLAN_LIMIT fields; limited_facility is the one facility the limit counts,
+	the plan's others stay unlimited. Where each person of a family plan has the
+	limit (per_person), `visits_used` and `customer` are that person's."""
+	limit = cint(plan.visit_limit) if plan else 0
+	if not limit:
+		return None
+	since = _counted_from(starts_on, plan.limit_per, today or nowdate())
+	if not since and not plan.limited_facility:
+		return max(limit - cint(visits_used), 0)
+	filters = {"membership": membership}
+	if since:
+		filters["started_at"] = [">=", f"{since} 00:00:00"]
+	if plan.limited_facility:
+		filters["facility"] = plan.limited_facility
+	if customer and per_person(plan):
+		filters["customer"] = customer
+	return max(limit - frappe.db.count("Recreation Visit", filters), 0)
+
+
+PLAN_LIMIT = ["visit_limit", "limit_per", "limited_facility", "members_allowed", "visit_limit_per"]
+
+
 def plans_info(plans) -> dict:
-	"""plan -> (visit limit, plan_facilities) for many plans in two
-	queries. A plan that no longer exists is left out: use (0, [])."""
+	"""plan -> (its limit fields for visits_left, plan_facilities) for many plans
+	in two queries. A plan that no longer exists is left out: use (None, [])."""
 	plans = list({p for p in plans if p})
 	if not plans:
 		return {}
@@ -162,12 +215,10 @@ def plans_info(plans) -> dict:
 	for r in frappe.get_all("Recreation Plan Facility", fields=["parent", "facility"],
 	                        filters={"parent": ["in", plans], "parenttype": "Recreation Plan"}):
 		extra.setdefault(r.parent, set()).add(r.facility)
-	return {p.name: (cint(p.visit_limit),
-	                 sorted({*extra.get(p.name, ()), *([p.facility] if p.facility else [])}),
-	                 per_person(p))
+	return {p.name: (p,
+	                 sorted({*extra.get(p.name, ()), *([p.facility] if p.facility else [])}))
 	        for p in frappe.get_all("Recreation Plan", filters={"name": ["in", plans]},
-	                                fields=["name", "facility", "visit_limit", "members_allowed",
-	                                        "visit_limit_per"])}
+	                                fields=["name", "facility", *PLAN_LIMIT])}
 
 
 def _covering(customer: str, facility, today: str):
@@ -182,21 +233,20 @@ def _covering(customer: str, facility, today: str):
 			"starts_on": ["<=", today],
 			"ends_on": [">=", today],
 		},
-		fields=["name", "plan", "visits_used", "ends_on"])
+		fields=["name", "plan", "visits_used", "starts_on", "ends_on"])
 	best = []
 	for row in rows:
 		plan = frappe.db.get_value(
-			"Recreation Plan", row.plan,
-			["visit_limit", "property", "members_allowed", "visit_limit_per"], as_dict=True)
+			"Recreation Plan", row.plan, [*PLAN_LIMIT, "property"], as_dict=True)
 		if not plan or plan.property != facility.property:
 			continue
 		opens = plan_facilities(row.plan)
 		if opens and facility.name not in opens:
 			continue
-		limit = int(plan.visit_limit or 0)
+		counted = plan.limited_facility in (None, "", facility.name)
 		used = (person_visits(customer, [row.name]).get(row.name, 0) if per_person(plan)
-		        else cint(row.visits_used))
-		if limit and used >= limit:
+		        else row.visits_used)
+		if counted and visits_left(row.name, plan, row.starts_on, used, today, customer) == 0:
 			continue
 		best.append((0 if opens else 1, str(row.ends_on), row.name, row))
 	return min(best)[3] if best else None
@@ -225,8 +275,8 @@ def desk(property: str) -> dict:
 		order_by="started_at asc")
 	plans = frappe.get_all(
 		"Recreation Plan", filters={"property": property},
-		fields=["name", "plan_name", "facility", "period", "price", "visit_limit",
-		        "members_allowed", "visit_limit_per"],
+		fields=["name", "plan_name", "facility", "period", "period_count", "price",
+		        *PLAN_LIMIT],
 		order_by="plan_name asc")
 	for row in plans:
 		row["facilities"] = plan_facilities(row.name)
@@ -276,23 +326,36 @@ def save_plan(property: str, plan_name: str, period: str = "Month",
               price: float = 0, visit_limit: int = 0,
               facility: str | None = None, name: str | None = None,
               facilities=None, members_allowed: int = 0,
-              visit_limit_per: str = "Each person") -> dict:
+              visit_limit_per: str = "Each person", period_count: int = 1,
+              limit_per: str | None = None, limited_facility: str | None = None) -> dict:
 	"""`facilities` (a list) is the access the plan gives: those facilities
-	only. Leave it and `facility` blank for every facility."""
-	if period not in PERIODS:
+	only. Leave it and `facility` blank for every facility. The plan lasts
+	`period_count` periods for `price` in all. `visit_limit` is for the whole
+	membership, or for each Week or Month of it (`limit_per`), and counts
+	every visit, or `limited_facility` only."""
+	if period not in PERIODS or (limit_per or None) not in (None, "Week", "Month"):
 		frappe.throw(_("Unknown membership period."))
+	if not 1 <= cint(period_count) <= 60:
+		frappe.throw(_("A plan lasts 1 to 60 periods."))
 	if isinstance(facilities, str):
 		facilities = frappe.parse_json(facilities or "[]")
 	picked = sorted({*(facilities or []), *([facility] if facility else [])})
 	for f in picked:
 		if frappe.db.get_value("Recreation Facility", f, "property") != property:
 			frappe.throw(_("That facility belongs to another property."))
+	if limited_facility and (frappe.db.get_value(
+			"Recreation Facility", limited_facility, "property") != property
+			or picked and limited_facility not in picked):
+		frappe.throw(_("The limit can only count a facility the plan opens."))
 	payload = {
 		"property": property,
 		"plan_name": (plan_name or "").strip(),
 		"period": period,
 		"price": max(0, flt(price)),
 		"visit_limit": max(0, cint(visit_limit)),
+		"period_count": cint(period_count),
+		"limit_per": limit_per or None,
+		"limited_facility": limited_facility or None,
 		"members_allowed": max(0, cint(members_allowed)),
 		"visit_limit_per": visit_limit_per if visit_limit_per in ("Each person", "Whole family") else "Each person",
 		"facility": None,
@@ -398,10 +461,11 @@ def _sell(customer, plan, starts_on, paid, mode, renewed_from=None, voucher_code
 		"plan": plan,
 		"plan_name": plan_doc.plan_name,
 		"starts_on": start,
-		"ends_on": _end(start, plan_doc.period),
+		"ends_on": _end(start, plan_doc.period, cint(plan_doc.period_count) or 1),
 		"status": "Active",
 		"visits_used": 0,
 		"amount": flt(plan_doc.price) - discount,
+		"tax": _plan_tax(plan_doc.property, flt(plan_doc.price) - discount),
 		"paid": 1 if cint(paid) else 0,
 		"payment_mode": (mode or "Cash") if cint(paid) else None,
 		"renewed_from": renewed_from,
@@ -426,6 +490,45 @@ def _note(doc, action: str, days: int = 0, note: str | None = None) -> None:
 	doc.append("history", {"changed_on": nowdate(), "action": action, "days": days,
 	                       "ends_on": doc.ends_on, "note": (note or "").strip()[:140] or None})
 	doc.save()
+
+
+def desk_sales(property: str, start, end) -> list[dict]:
+	"""Visits and memberships paid at the desk from `start` to `end`, for the
+	books: they are on no guest or company bill. Each counts on the day the
+	money was taken, a membership in full."""
+	from kamra.localization import pack_for, services_tax_rate
+	day = ["between", [f"{getdate(start)} 00:00:00", f"{getdate(end)} 23:59:59"]]
+	standard = flt(services_tax_rate(pack_for(property), property))
+	categories = dict(frappe.get_all("Recreation Facility", filters={"property": property},
+	                                 fields=["name", "category"], as_list=True))
+	out = []
+
+	def add(ref, at, who, item, charge_type, net, tax, rounding, paid_by):
+		rate = 0.0
+		if tax and net:
+			# the rate it was sold at: today's unless the amounts say another
+			rate = standard if abs(net * standard / 100 - tax) < 0.02 else round(tax / net * 100, 1)
+		out.append({"ref": ref, "date": str(at)[:10], "who": who, "item": item,
+		            "charge_type": charge_type, "net": round(net, 2), "tax": round(tax, 2),
+		            "rounding": round(rounding, 2), "rate": rate, "paid_by": paid_by or "Cash"})
+
+	for v in frappe.get_all(
+			"Recreation Visit",
+			filters={"property": property, "payment_mode": "Cash", "amount": [">", 0], "started_at": day},
+			fields=["name", "started_at", "who", "facility", "facility_name", "amount", "tax",
+			        "rounding", "paid_by", "booking"]):
+		sold = v.booking and frappe.db.get_value("Recreation Booking", v.booking, "treatment")
+		item = sold and frappe.db.get_value("Recreation Treatment", sold, "treatment_name")
+		add(v.name, v.started_at, v.who, item or v.facility_name, _charge_type(categories.get(v.facility)),
+		    flt(v.amount), flt(v.tax), flt(v.rounding), v.paid_by)
+	for m in frappe.get_all(
+			"Recreation Membership",
+			filters={"property": property, "paid": 1, "amount": [">", 0], "creation": day,
+			         "company": ["is", "not set"]},
+			fields=["name", "creation", "customer_name", "plan_name", "amount", "tax", "payment_mode"]):
+		add(m.name, m.creation, m.customer_name, m.plan_name, "Spa",
+		    flt(m.amount) - flt(m.tax), flt(m.tax), 0.0, m.payment_mode)
+	return sorted(out, key=lambda r: (r["date"], r["ref"]))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -487,10 +590,10 @@ def _memberships(customer: str, facility: str | None = None) -> list[dict]:
 		        "visits_used", "frozen_on", "customer", "customer_name", "company"],
 		order_by="ends_on desc")
 	plans = plans_info(m.plan for m in rows)
-	mine = person_visits(customer, [m.name for m in rows if plans.get(m.plan, (0, [], False))[2]])
+	mine = person_visits(customer, [m.name for m in rows if m.plan in plans and per_person(plans[m.plan][0])])
 	for m in rows:
-		limit, opens, each = plans.get(m.plan, (0, [], False))
-		used = mine.get(m.name, 0) if each else cint(m.visits_used)
+		limit, opens = plans.get(m.plan, (None, []))
+		used = mine.get(m.name, 0) if limit and per_person(limit) else m.visits_used
 		for f in opens:
 			if f not in names:
 				names[f] = frappe.db.get_value("Recreation Facility", f, "facility_name")
@@ -498,7 +601,7 @@ def _memberships(customer: str, facility: str | None = None) -> list[dict]:
 			"name": m.name, "plan_name": m.plan_name, "status": m.status,
 			"starts_on": str(m.starts_on), "ends_on": str(m.ends_on),
 			"frozen_on": str(m.frozen_on) if m.frozen_on else None,
-			"visits_left": max(limit - used, 0) if limit else None,
+			"visits_left": visits_left(m.name, limit, m.starts_on, used, customer=customer),
 			"facilities": [names[f] for f in opens],
 			"opens_here": (not opens or facility in opens) if facility else None,
 			**_family_and_company(m, customer),
@@ -547,7 +650,7 @@ def _assess(fac, reservation=None, customer=None, complimentary=0, booking=None)
 	treatment = booking.treatment if booking else None
 	inside = _inside(fac.name)
 	out = {"who": "", "kind": None, "guest": None, "room": None, "membership": None,
-	       "mode": "Complimentary", "amount": 0.0, "tax": 0.0, "rounding": 0.0,
+	       "mode": "Complimentary", "amount": 0.0, "tax": 0.0, "rounding": 0.0, "listed": 0.0,
 	       "inside": inside,
 	       "capacity": int(fac.capacity or 1), "problems": []}
 	problems = out["problems"]
@@ -586,9 +689,10 @@ def _assess(fac, reservation=None, customer=None, complimentary=0, booking=None)
 	):
 		pass
 	else:
-		out.update(mode="Folio" if reservation else "Cash", amount=price)
-		if not reservation:
-			out["tax"], out["rounding"] = _walk_in_tax(fac, price, treatment)
+		from kamra.localization import list_prices_include_tax
+		out.update(mode="Folio" if reservation else "Cash", amount=price, listed=price)
+		if not reservation or list_prices_include_tax(fac.property):
+			out["amount"], out["tax"], out["rounding"] = _walk_in_tax(fac, price, treatment)
 	return out
 
 
@@ -632,11 +736,13 @@ def _enter(facility, reservation=None, customer=None, complimentary=0,
 	if mode == "Folio":
 		from kamra.api import _post_folio_charge
 		from kamra.folio import open_folio
+		from kamra.localization import list_prices_include_tax
 		res_doc = frappe.get_doc("Reservation", reservation)
 		folio = open_folio(res_doc)
 		charge_type, label, rate = _visit_charge(fac, treatment)
-		_post_folio_charge(folio, charge_type, label, amount, gst_rate=rate,
-		                   reservation=res_doc.name, levy=1)
+		_post_folio_charge(folio, charge_type, label, check["listed"], gst_rate=rate,
+		                   reservation=res_doc.name, levy=1,
+		                   tax_inclusive=list_prices_include_tax(fac.property))
 	if membership:
 		# one statement: family members checking in at once must both count
 		frappe.db.sql("update `tabRecreation Membership` set visits_used = ifnull(visits_used, 0) + 1"
@@ -1124,11 +1230,16 @@ def receipt(name: str) -> dict:
 			frappe.throw(_("This membership is not paid yet."))
 		row = {"who": doc.customer_name,
 		       "item": f"{doc.plan_name} ({doc.starts_on} - {doc.ends_on})",
-		       "date": str(doc.creation)[:16], "amount": flt(doc.amount), "tax": 0.0,
+		       "date": str(doc.creation)[:16], "amount": round(flt(doc.amount) - flt(doc.tax), 2),
+		       "tax": flt(doc.tax),
 		       "rounding": 0.0, "paid_by": doc.get("payment_mode") or "Cash"}
 	row["total"] = flt(row["amount"] + row["tax"] + row["rounding"], calc_digits(doc.property))
 	prop = frappe.db.get_value("Property", doc.property,
-	                           ["property_name", "address_line", "city"], as_dict=True) or {}
+	                           ["property_name", "address_line", "city", "gstin"], as_dict=True) or {}
+	from kamra.localization import list_prices_include_tax, pack_for, services_tax_rate
+	if row["tax"] and list_prices_include_tax(doc.property):  # one rate, named with the tax number
+		row["tax_rate"] = services_tax_rate(pack_for(doc.property), doc.property)
+		row["tax_id"] = prop.get("gstin")
 	# receipt UI wants `address`; Property stores it as address_line
 	return {"number": doc.name,
 	        "property": {
@@ -1162,7 +1273,9 @@ def report(property: str, from_date: str | None = None, to_date: str | None = No
 	sold = frappe.get_all(
 		"Recreation Membership",
 		filters={"property": property, "paid": 1, "starts_on": ["between", [start, end]]},
-		fields=["plan", "amount"])
+		fields=["plan", "amount", "tax"])
+	for m in sold:  # like the visits, before tax
+		m.amount = flt(m.amount) - flt(m.tax)
 	by_facility: dict[str, dict] = {}
 	by_day: dict[str, int] = {}
 	use = {"guest": 0, "external": 0}
@@ -1216,7 +1329,10 @@ def membership_ledger(customer: str) -> dict:
 			"Recreation Membership", filters={"customer": customer},
 			fields=["name", "plan", "plan_name", "starts_on", "ends_on", "status",
 			        "amount", "paid", "payment_mode", "renewed_from", "creation"]):
-		limits[m.name] = cint(frappe.db.get_value("Recreation Plan", m.plan, "visit_limit"))
+		plan = frappe.db.get_value("Recreation Plan", m.plan, PLAN_LIMIT, as_dict=True)
+		# a limit per week or month, or for one facility, has no running count here
+		limits[m.name] = cint(plan.visit_limit) if plan and not (
+			plan.limit_per or plan.limited_facility) else 0
 		rows.append({"at": str(m.starts_on), "kind": "Renewal" if m.renewed_from else "Membership",
 		             "ref": m.name, "detail": f"{m.plan_name} {m.starts_on} - {m.ends_on}",
 		             "status": m.status, "charged": flt(m.amount),
@@ -1617,7 +1733,10 @@ def _bill_company(doc) -> str | None:
 	from kamra.api import _post_folio_charge
 	from kamra.folio import close_folio
 	from kamra.ledger import save_folio, transfer_to_city_ledger
+	from kamra.localization import list_prices_include_tax, pack_for, services_tax_rate
 	from kamra.receivables import assert_billable
+	tax_in = list_prices_include_tax(doc.property)
+	rate = services_tax_rate(pack_for(doc.property), doc.property) if tax_in else 0
 	account = frappe.db.get_value("City Ledger Account",
 	                              {"property": doc.property, "company": doc.company, "disabled": 0})
 	if account:
@@ -1628,7 +1747,7 @@ def _bill_company(doc) -> str | None:
 		"opened_on": now_datetime()})
 	save_folio(folio)
 	_post_folio_charge(folio.name, "Misc", f"{doc.plan_name} membership {doc.name} ({doc.customer_name})",
-	                   flt(doc.amount))
+	                   flt(doc.amount), gst_rate=rate, tax_inclusive=tax_in)
 	transfer_to_city_ledger(folio.name, doc.company)
 	close_folio(folio.name)
 	return folio.name

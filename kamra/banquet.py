@@ -335,6 +335,7 @@ def create_enquiry(property: str, venue: str, event_date: str,
 			"Venue", venue, ["venue_name", "base_price", "hourly_rate",
 			                 "gst_rate", "rates_include_tax"], as_dict=True)
 		if v and (v.base_price or v.hourly_rate):
+			from kamra.localization import pack_for, services_tax_rate
 			hourly = bool(start_time and end_time and v.hourly_rate
 			              and not v.base_price)
 			doc.append("items", {
@@ -345,7 +346,7 @@ def create_enquiry(property: str, venue: str, event_date: str,
 				"list_rate": float(v.hourly_rate if hourly else v.base_price),
 				"rate": float(v.hourly_rate if hourly else v.base_price),
 				"chargeable": 1,
-				"gst_rate": float(v.gst_rate or 18),
+				"gst_rate": float(v.gst_rate or services_tax_rate(pack_for(property), property)),
 				"rates_include_tax": 1 if v.get("rates_include_tax") else 0,
 			})
 	tasks = _apply_template(doc, tpl) if tpl else []

@@ -79,6 +79,7 @@ interface Showcase {
     free_cancel_days: number
     cancellation_fee: string
     has_cancellation_tiers?: boolean
+    has_peak_cancellation?: boolean
     booking_mode: string
     property_kind: string
     star_category: string | null
@@ -179,7 +180,7 @@ interface StayResult extends StayFit {
     cleaning_fee?: number
     pet_charge?: number
     totals?: { deposit_required?: number }
-    stay_rules?: { non_refundable?: boolean }
+    stay_rules?: { non_refundable?: boolean; free_cancel_days?: number; late_cancel_fee?: string }
     /** Server-computed from the property's payment policy - never derived here. */
     advance_due?: number
     balance_at_hotel?: number
@@ -1452,23 +1453,32 @@ export default function PublicBooking() {
   // Cancellation terms from the property's real policy (the same rules as
   // cancellation_preview): free while more than free_cancel_days remain
   // before arrival. Tiered policies are not in the payload, so they get no
-  // claim at all; peak dates sold non-refundable say so per room.
-  const freeUntil = addDays(search.check_in_date, -p.free_cancel_days)
-  const cancelTerms = (r?: StayResult): { free: boolean; text: string } | null =>
-    r?.quote?.stay_rules?.non_refundable
+  // claim at all; peak dates sold non-refundable, or with an earlier deadline
+  // of their own, say so per room.
+  const cancelTerms = (r?: StayResult): { free: boolean; text: string } | null => {
+    const rules = r?.quote?.stay_rules
+    if (rules?.non_refundable) return { free: false, text: t("Non-refundable") }
+    if (p.has_cancellation_tiers) return null
+    const usual = p.cancellation_fee === "None" ? 0 : p.free_cancel_days || 0
+    const peak = rules?.free_cancel_days || 0
+    const days = Math.max(usual, peak)
+    if (!days) return { free: true, text: t("Free cancellation") }
+    const until = addDays(search.check_in_date, -days)
+    if (until >= todayPlus(0))
+      return { free: true, text: t("Free cancellation until {date}", { date: fmtDay(until) }) }
+    // past the deadline: the season's fee inside its window, the usual one inside the usual window
+    const today = todayPlus(0)
+    const full =
+      (addDays(search.check_in_date, -peak) < today && (rules?.late_cancel_fee || p.cancellation_fee) === "Full Stay") ||
+      (addDays(search.check_in_date, -usual) < today && p.cancellation_fee === "Full Stay")
+    return full
       ? { free: false, text: t("Non-refundable") }
-      : p.has_cancellation_tiers
-        ? null
-        : p.cancellation_fee === "None" || !p.free_cancel_days
-          ? { free: true, text: t("Free cancellation") }
-          : freeUntil >= todayPlus(0)
-            ? { free: true, text: t("Free cancellation until {date}", { date: fmtDay(freeUntil) }) }
-            : p.cancellation_fee === "Full Stay"
-              ? { free: false, text: t("Non-refundable") }
-              : { free: false, text: t("Cancellation fee: first night") }
+      : { free: false, text: t("Cancellation fee: first night") }
+  }
 
   const trust: { icon: typeof Check; text: string }[] = [
-    ...(p.has_cancellation_tiers ? [] : p.cancellation_fee === "None" || !p.free_cancel_days
+    // with stricter peak dates each room states its own terms instead
+    ...(p.has_cancellation_tiers || p.has_peak_cancellation ? [] : p.cancellation_fee === "None" || !p.free_cancel_days
       ? [{ icon: ShieldCheck, text: t("Free cancellation") }]
       : [{ icon: ShieldCheck, text: tn(p.free_cancel_days,
           "Free cancellation up to {n} day before arrival", "Free cancellation up to {n} days before arrival") }]),
@@ -2574,6 +2584,7 @@ export default function PublicBooking() {
                           {p.cancellation_fee && p.cancellation_fee !== "None"
                             ? `, ${t("fee: {amount}", { amount: translate(p.cancellation_fee) })}`
                             : ""}
+                          {p.has_peak_cancellation ? `. ${t("Stricter terms apply on some dates.")}` : ""}
                         </dd>
                       </div>
                       {!!p.pets_allowed && (p.pet_charge || 0) > 0 && (

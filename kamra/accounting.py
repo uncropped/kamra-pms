@@ -14,7 +14,10 @@ from kamra.authz import require_perm
 @require_perm("Folio Ledger Entry", "export_books")
 def export_invoices(property: str, from_date: str, to_date: str):
 	"""Every closed invoice in the window as accounting rows: one voucher per
-	invoice, taxable value, tax split (pack-shaped), party and identifiers."""
+	invoice, taxable value, tax split (pack-shaped), party and identifiers.
+	Visits and memberships paid at the recreation desk and restaurant bills
+	paid at the outlet have no invoice: each is a row of its own under its
+	receipt or bill number, and a restaurant refund a negative row under its."""
 	from kamra.ledger import calc_digits
 	digits = calc_digits(property)
 	from kamra.api import folio_invoice
@@ -64,8 +67,20 @@ def export_invoices(property: str, from_date: str, to_date: str):
 			row[c] = round(total_tax * ratios[c], digits)
 		rows.append(row)
 
+	invoices = len(rows)
+	from kamra import outlet_sales
+	from kamra.recreation import desk_sales
+	spa, restaurant = (
+		_receipts(sales, property, prop, components, ratios)
+		for sales in (desk_sales(property, from_date, to_date),
+		              outlet_sales.paid_bills(property, from_date, to_date)))
+	receipts = spa + restaurant
+	rows = sorted(rows + receipts, key=lambda r: r["date"])
+
 	totals = {
-		"invoices": len(rows),
+		"invoices": invoices,
+		"receipts": len(spa),
+		"restaurant_receipts": len(restaurant),
 		"taxable": round(sum(r["taxable"] for r in rows), digits),
 		"total_tax": round(sum(r["total_tax"] for r in rows), digits),
 		"grand_total": round(sum(r["grand_total"] for r in rows), digits),
@@ -78,6 +93,34 @@ def export_invoices(property: str, from_date: str, to_date: str):
 		"currency": prop.get("currency") or default_currency(pack_for(property)),
 		"totals": totals,
 	}
+
+
+def _receipts(sales: list, property, prop, components, ratios) -> list[dict]:
+	"""Sales paid at a desk or a till, as accounting rows."""
+	from kamra.ledger import code_for_charge_type, gl_code_of
+	from kamra.localization import pack_for, service_code_for
+	from kamra.ledger import calc_digits
+	digits = calc_digits(property)
+	out = []
+	for s in sales:
+		service = service_code_for(pack_for(property), prop, s["charge_type"]) or ""
+		gl = gl_code_of(code_for_charge_type(s["charge_type"])) or ""
+		tax = {c: round(s["tax"] * ratios[c], digits) for c in components}
+		untaxed = s.get("untaxed") or 0.0  # a service charge without tax
+		net = round(s["net"] - untaxed, digits)
+		lines = [{"service_code": service, "gl_code": gl, "rate": s["rate"], "taxable": net,
+		          "total_tax": s["tax"], **tax, "total": round(net + s["tax"], digits),
+		          "description": s["item"]}]
+		if untaxed:
+			lines.append({"service_code": service, "gl_code": gl, "rate": 0.0, "taxable": untaxed,
+			              "total_tax": 0.0, **{c: 0.0 for c in components}, "total": untaxed,
+			              "description": s["item"]})
+		out.append({
+			"invoice_number": s["ref"], "date": s["date"], "party": s["who"] or "Guest",
+			"party_tax_id": "", "place_of_supply": "", "service_code": service, "gl_code": gl,
+			"taxable": s["net"], "total_tax": s["tax"],
+			"grand_total": round(s["net"] + s["tax"] + s["rounding"], digits), "lines": lines, **tax})
+	return out
 
 
 def _lines_by_code(inv: dict, components: list, ratios: dict,

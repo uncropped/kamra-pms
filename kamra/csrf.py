@@ -23,7 +23,15 @@ def session_csrf_token() -> str:
 	return frappe.sessions.get_csrf_token()   # the third try: its error goes to the caller
 
 
+def stored_sid(sid: str) -> str:
+	"""A session id as the Sessions table and the session cache hold it: Frappe
+	16.68 keeps a hash of it there, earlier versions the id itself."""
+	hash_sid = getattr(frappe.sessions, "hash_sid", None)
+	return hash_sid(sid) if hash_sid else sid
+
+
 def _saved_token(sid: str) -> str | None:
 	sessions = frappe.qb.DocType("Sessions")
-	row = frappe.qb.from_(sessions).select(sessions.sessiondata).where(sessions.sid == sid).run()
+	row = frappe.qb.from_(sessions).select(sessions.sessiondata).where(
+		sessions.sid == stored_sid(sid)).run()
 	return frappe.parse_json(row[0][0] or "{}").get("csrf_token") if row else None

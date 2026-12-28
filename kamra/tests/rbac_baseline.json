@@ -393,6 +393,20 @@
 "Revenue Manager",
 "System Manager"
 ],
+"api.fixed_charge_tax": [
+"Administrator",
+"F&B Manager",
+"Finance",
+"Front Desk",
+"Hotel Admin",
+"Housekeeping",
+"Housekeeping Supervisor",
+"Kamra Agent",
+    "Kamra Service Account",
+"Night Auditor",
+"Revenue Manager",
+"System Manager"
+],
 "api.folio_invoice": [
 "Administrator",
 "Finance",

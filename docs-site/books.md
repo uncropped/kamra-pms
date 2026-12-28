@@ -110,15 +110,22 @@ not in it, and neither are extras guests may still spend.
 any dates up to a year):
 
 - **Revenue** before tax by department: rooms (less room discounts),
-  food and beverage, banquets and other income, less allowances (credit
+  food and beverage, banquets, spa and recreation, and other income, less allowances (credit
   notes on settled bills included). Each sale
   is counted once: a restaurant bill charged to a room counts from the
   restaurant bill, and a banquet from the function on its event date.
-  The room levy and go-live balances are not revenue.
+  Spa visits and memberships paid at the recreation desk count on the
+  day they were paid, and are in the Accounting Export under their receipt
+  number. Restaurant bills paid at the outlet are in the export too, under
+  their bill number, and a refund as a negative row. The room levy and
+  go-live balances are not revenue.
 - **Expenses**: approved supplier bills by category on their bill date,
   petty cash by category, and cash paid out from the tills. Bills still
   awaiting approval are left out until approved (the cash outlook shows
   them as drafts).
+  A lodging levy the hotel pays out of its room price (Bern's
+  Beherbergungsabgabe) is listed here too, counted from the guest nights:
+  don't enter the authority's bill as a supplier bill as well.
 - **Profit for the period**, plus the tax collected on bills and the tax
   paid on supplier bills, for reference.
 
@@ -134,9 +141,16 @@ of a date:
 - **Owed by the hotel**: advance deposits held and approved supplier bills
   not yet paid.
 
-Tax collected this month is shown under the totals for reference. Kamra
-does not record what you have paid to the government, so it is not in the
-totals.
+Tax collected and guest levies due this month are shown under the totals for
+reference. Kamra does not record what you have paid to the authorities, so
+they are not in the totals.
+
+## Guest levies
+
+**Finance → Reports → Guest levies** lists, per night, the adults, paying
+children and free children, and what is due to the municipality and the
+canton. Use it for their declarations; **Download CSV** gives the same table.
+It is for hotels that charge the levy by guest age (Switzerland).
 
 ## For developers and agents
 

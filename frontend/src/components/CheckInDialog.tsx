@@ -78,6 +78,8 @@ interface Flow {
     nights: number
     adults: number
     children: number
+    child_ages?: string | null
+    ages_need_check?: number
     vip: 0 | 1
     source: string
     special_requests: string
@@ -1001,6 +1003,8 @@ export default function CheckInDialog(props: {
                 guestHasPhoto={flow.guest.has_photo}
                 adults={flow.reservation.adults}
                 children={flow.reservation.children}
+                childAges={flow.reservation.child_ages}
+                agesNeedCheck={!!flow.reservation.ages_need_check}
                 occupants={flow.ids.occupants}
                 idTypes={flow.vocabulary.id_types}
                 onChanged={load}

@@ -24,6 +24,11 @@ class ReservationCapacityTestCase(IntegrationTestCase):
 			"room_type": self.room_type, "guest": self.guest, "status": status,
 			"check_in_date": nowdate(), "check_out_date": add_days(nowdate(), 1), "adults": 2})
 
+	def second_room(self):
+		"""So a second stay is refused, or not, for its reference alone."""
+		frappe.get_doc({"doctype": "Room", "property": self.property,
+			"room_type": self.room_type, "room_number": "102"}).insert(ignore_permissions=True)
+
 	def test_room_type_row_is_locked_before_inventory_counts(self):
 		doc = self.reservation()
 		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
@@ -106,6 +111,7 @@ class ReservationCapacityTestCase(IntegrationTestCase):
 			"Reservation", {"property": self.property, "status": "Confirmed"}), 1)
 
 	def test_ota_reference_is_unique_for_a_live_stay(self):
+		self.second_room()
 		first = self.reservation()
 		first.ota_ref = "OTA-ONCE"
 		first.insert(ignore_permissions=True)
@@ -127,6 +133,7 @@ class ReservationCapacityTestCase(IntegrationTestCase):
 
 	def test_duplicate_ota_refs_are_reported_and_not_deleted(self):
 		from kamra.patches.v47.report_duplicate_ota_refs import execute
+		self.second_room()
 		kept = self.reservation()
 		kept.ota_ref = "OTA-DUP"
 		kept.insert(ignore_permissions=True)

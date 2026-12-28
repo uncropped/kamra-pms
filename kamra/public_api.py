@@ -12,9 +12,10 @@ from functools import wraps
 import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
-from frappe.utils import cint, date_diff, flt
+from frappe.utils import cint, date_diff, flt, nowdate
 
 from kamra.authz import act_as
+from kamra.guest_levies import party as levy_party
 from kamra.booking_slugs import resolve_public_slug, slugify
 from kamra.experiences import public_sessions
 from kamra.install import AGENT_EMAIL
@@ -123,9 +124,18 @@ def _property_payload(prop) -> dict:
 		"free_cancel_days": int(prop.get("free_cancel_days") or 0),
 		"cancellation_fee": prop.get("cancellation_fee") or "None",
 		"has_cancellation_tiers": bool(prop.get("cancellation_tiers")),
+		"has_peak_cancellation": _has_peak_cancellation(prop.get("name")),
 		"booking_mode": prop.get("booking_mode") or "Instant",
 		"property_kind": prop.get("property_kind") or "Hotel",
 	}
+
+
+def _has_peak_cancellation(property: str) -> bool:
+	"""Some coming dates have stricter cancellation terms than the property's."""
+	return bool(frappe.get_all(
+		"Season",
+		filters={"property": property, "disabled": 0, "end_date": (">=", nowdate())},
+		or_filters={"non_refundable": 1, "free_cancel_days": (">", 0)}, limit=1))
 
 
 def _build_locations(prop, room_types: list[dict]) -> list[dict]:
@@ -589,6 +599,7 @@ def search_stay(property: str, check_in_date: str, check_out_date: str,
 					for mp in meal_plans:
 						pq = quote(property, rt, check_in_date, check_out_date,
 						           a, c, mp or None, voucher_code=p_voucher,
+						           levy_guests=levy_party(p_adults, p_children, p_ages),
 						           voucher_cap=p_cap, pets=p_pets)
 						plan = {"meal_plan": mp, "amount_after_tax": pq["amount_after_tax"],
 						        **_payment_split(prop, pq["amount_after_tax"],
@@ -596,7 +607,9 @@ def search_stay(property: str, check_in_date: str, check_out_date: str,
 						if voucher:
 							plan["list_amount"] = quote(
 								property, rt, check_in_date, check_out_date, a, c,
-								mp or None, pets=p_pets)["amount_after_tax"]
+								mp or None, pets=p_pets,
+								levy_guests=levy_party(p_adults, p_children, p_ages),
+							)["amount_after_tax"]
 						if not plans:
 							q = pq
 						plans.append(plan)
@@ -1343,13 +1356,16 @@ def _can_pay_online(property: str) -> bool:
 
 
 def _public_addons(property: str) -> list[dict]:
-	"""The property's add-on catalogue, as the booking page shows it."""
-	return frappe.get_all(
+	"""The property's add-on catalogue, as the booking page shows it.
+	`tax_included`: the price is what the guest pays."""
+	from kamra.localization import list_prices_include_tax
+	tax_in = list_prices_include_tax(property)
+	return [frappe._dict(a, tax_included=tax_in) for a in frappe.get_all(
 		"Experience",
 		filters={"property": property, "disabled": 0, "show_on_booking_page": 1},
 		fields=["name", "experience_name", "category", "price", "gst_rate",
 		        "duration", "description", "image_url"],
-		order_by="category asc, experience_name asc")
+		order_by="category asc, experience_name asc")]
 
 
 @frappe.whitelist(allow_guest=True)
@@ -1359,6 +1375,8 @@ def guest_stay_info(token: str):
 	for the self-service part of the check-in page."""
 	res = _live_stay(token)
 	bill = _guest_bill(res)
+	from kamra.localization import list_prices_include_tax
+	tax_in = list_prices_include_tax(res.property)  # then show what the guest pays
 	return {
 		"reservation": res.name,
 		"in_house": res.status == "Checked In",
@@ -1372,7 +1390,8 @@ def guest_stay_info(token: str):
 			fields=["name", "experience_name", "starts_at", "adults", "children", "status"],
 			order_by="starts_at asc"),
 		"booked_addons": [{"description": a.description, "qty": a.qty,
-		                   "amount": flt(a.amount)} for a in res.get("addons") or []],
+		                   "amount": round(flt(a.amount) * (1 + flt(a.gst_rate) / 100), 2)
+		                   if tax_in else flt(a.amount)} for a in res.get("addons") or []],
 		"request_kinds": list(GUEST_REQUESTS),
 		"requests": frappe.get_all(
 			"Service Ticket", filters={"reservation": res.name, "source": "QR"},
@@ -1624,7 +1643,9 @@ def _book_single_stay(property: str, room_type: str, check_in_date: str,
 	if not prop:
 		prop = _public_property(frappe.get_cached_doc("Property", property))
 	rtd = frappe.get_cached_doc("Room Type", room_type)
-	adults, children, infants = _party(rtd, adults, children, _child_ages(child_ages))
+	ages = _child_ages(child_ages)
+	levy_guests = levy_party(adults, children, ages)
+	adults, children, infants = _party(rtd, adults, children, ages)
 	above, beds = capacity_overflow(rtd, adults, children)
 	if above > beds:
 		frappe.throw(TOO_MANY_GUESTS)
@@ -1643,7 +1664,7 @@ def _book_single_stay(property: str, room_type: str, check_in_date: str,
 		property, room_type, check_in_date, check_out_date,
 		int(adults), int(children), meal_plan or None,
 		voucher_code=voucher_code or None, voucher_cap=voucher_cap,
-		pets=int(pets or 0),
+		pets=int(pets or 0), levy_guests=levy_guests,
 	)
 	stay_rules = q.get("stay_rules") or {}
 	advance_due, policy = _advance_terms(
@@ -1678,6 +1699,7 @@ def _book_single_stay(property: str, room_type: str, check_in_date: str,
 				# infants are on the booking but free and take no bed
 				children=children + infants,
 				stay_details={"infants": infants} if infants else None,
+				child_ages=ages,
 				over_capacity_guests=above,
 				over_capacity_reason=(
 					f"Booked online for {above} above capacity - the property "

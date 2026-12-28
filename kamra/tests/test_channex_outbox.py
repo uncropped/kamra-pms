@@ -339,6 +339,7 @@ class _AriWorkerMixin(_AriFixture):
 		super().setUp()
 		from kamra import channel_ari
 		self.ari = channel_ari
+		self.old_logs = set(frappe.get_all("Error Log", {"method": ["like", "Channex ARI%"]}, pluck="name"))
 		clock = patch("kamra.channel_ari._now", side_effect=lambda: self.clock[0])
 		clock.start()
 		self.addCleanup(clock.stop)
@@ -394,7 +395,9 @@ class _AriWorkerMixin(_AriFixture):
 		                      order_by="creation asc")
 
 	def error_logs(self, title: str) -> int:
-		return frappe.db.count("Error Log", {"method": title})
+		"""Logged by this test: a log commits, so a site that ran the tests
+		before still holds the old ones."""
+		return len(set(frappe.get_all("Error Log", {"method": title}, pluck="name")) - self.old_logs)
 
 
 class ChannexAriFlushTestCase(_AriWorkerMixin, IntegrationTestCase):

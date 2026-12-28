@@ -1079,6 +1079,11 @@ def _apply_country_defaults(p: dict):
 		p["room_levy_label"] = pack.ROOM_LEVY_LABEL
 	if p.get("room_levy_percent") in (None, "") and getattr(pack, "ROOM_LEVY_PERCENT", None):
 		p["room_levy_percent"] = float(pack.ROOM_LEVY_PERCENT)
+	# where the law wants prices shown with the tax in them (Switzerland)
+	if p.get("rates_include_tax") in (None, "") and getattr(pack, "RATES_INCLUDE_TAX", False):
+		p["rates_include_tax"] = 1
+	from kamra.guest_levies import city_defaults
+	city_defaults(pack, p)
 
 
 def default_floor(room_number: str) -> str:
@@ -2360,7 +2365,8 @@ def _post_folio_charge(folio: str, charge_type: str, description: str,
 	# F&B/minibar charge posted without a rate lands on the bill untaxed
 	if not rate_is_final:
 		gst_rate = _resolve_charge_gst(doc.property, charge_type, description,
-		                               int(is_alcohol or 0), float(gst_rate or 0))
+		                               int(is_alcohol or 0), float(gst_rate or 0),
+		                               has_stay=bool(reservation or doc.reservation))
 	from kamra.business_date import assert_transaction_date
 	from kamra.ledger import code_for_charge_type, record_charge_ledger
 	bd = assert_transaction_date(doc.property, posting_date, label="Posting date")
@@ -3117,21 +3123,52 @@ def _check_charge_amount_and_tax(property: str, amount, gst_rate):
 			", ".join(f"{r:g}" for r in allowed)))
 
 
-def _resolve_charge_gst(property: str, charge_type: str, description: str,
-                        is_alcohol: int, provided: float) -> float:
-	"""The tax rate a charge actually carries, decided server-side so a caller
-	(human or agent) cannot mis-tax it. Food & beverage uses the F&B rate from
-	the localization pack; alcohol its own rate; a taxi with no rate the
-	services rate; otherwise the given rate."""
+def _fixed_charge_gst(property: str, charge_type: str, description: str,
+                      is_alcohol: int, provided: float, has_stay: bool) -> float | None:
+	"""The rate a charge gets whatever the caller sends: the country pack's
+	own rule, else the F&B rate; None where the picked rate counts."""
+	from kamra.localization import charge_tax_rate, pack_for
+	own = charge_tax_rate(pack_for(property), property, charge_type, description,
+	                      is_alcohol, provided, has_stay)
+	if own is not None or is_alcohol:
+		return own
 	text = f"{charge_type} {description}".lower()
-	if is_alcohol:
-		return float(provided) if provided else 18.0
 	if any(w in text for w in _FNB_WORDS):
 		from kamra.folio import _fnb_gst
 		return float(_fnb_gst(property))
+	return None
+
+
+@frappe.whitelist()
+@require_perm("Property", "view_locale")
+def fixed_charge_tax(property: str, charge_type: str, description: str = "",
+                     is_alcohol: int = 0, has_stay: int = 1) -> dict:
+	"""For a charge form: the tax rate this charge will get whatever is
+	picked, or null where the picked rate counts. `has_stay`: the bill
+	belongs to a guest who sleeps here."""
+	return {"rate": _fixed_charge_gst(property, charge_type, description,
+	                                  cint(is_alcohol), 0, bool(cint(has_stay)))}
+
+
+def _resolve_charge_gst(property: str, charge_type: str, description: str,
+                        is_alcohol: int, provided: float,
+                        has_stay: bool = False) -> float:
+	"""The tax rate a charge actually carries, decided server-side so a caller
+	(human or agent) cannot mis-tax it. Food & beverage uses the F&B rate from
+	the localization pack; alcohol its own rate; a taxi with no rate the
+	services rate; otherwise the given rate. A pack with its own rules
+	(localization.charge_tax_rate) goes first; `has_stay`: the bill is a
+	guest's who sleeps here."""
+	from kamra.localization import pack_for
+	fixed = _fixed_charge_gst(property, charge_type, description, is_alcohol,
+	                          provided, has_stay)
+	if fixed is not None:
+		return fixed
+	if is_alcohol:
+		return float(provided) if provided else 18.0
 	# a taxi is a taxable guest service: the desk form sends no rate
 	if charge_type == "Taxi" and not provided:
-		from kamra.localization import pack_for, services_tax_rate
+		from kamra.localization import services_tax_rate
 		return services_tax_rate(pack_for(property), property)
 	return float(provided or 0)
 
@@ -3163,7 +3200,7 @@ _UNCORRECTABLE = ("Room", "Room Levy", "Rate Adjustment", "Allowance",
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Finance", "Front Desk", "Kamra Agent")
+@require_perm("Folio", "bill")
 def correct_folio_charge(folio: str, charge_row: str, reason: str = "",
                          amount: float | None = None,
                          gst_rate: float | None = None,
@@ -3225,7 +3262,8 @@ def correct_folio_charge(folio: str, charge_row: str, reason: str = "",
 	rate_in = float(orig.gst_rate or 0) if gst_rate in (None, "") else float(gst_rate)
 	_check_charge_amount_and_tax(doc.property, new_amount, rate_in)
 	new_rate = _resolve_charge_gst(doc.property, new_type, new_desc,
-	                               is_alcohol, rate_in)
+	                               is_alcohol, rate_in,
+	                               has_stay=bool(orig.get("reservation") or doc.reservation))
 	if (new_type, new_desc, round(new_amount, digits), new_rate) == (
 			orig.charge_type, orig.description, round(float(orig.amount), digits),
 			float(orig.gst_rate or 0)):
@@ -3292,10 +3330,11 @@ def correct_folio_charge(folio: str, charge_row: str, reason: str = "",
 @require_perm("Folio", "bill")
 def post_stay_charge(reservation: str, charge_type: str, description: str,
                      amount: float, gst_rate: float = 0, is_alcohol: int = 0,
-                     levy: int | None = None):
+                     levy: int | None = None, tax_inclusive: int = 0):
 	"""Post a charge to a stay letting the billing rules pick the folio -
 	corporate room/meals land on the Company folio, alcohol and anything
-	unruled lands on the guest. The agent-facing way to post charges."""
+	unruled lands on the guest. The agent-facing way to post charges.
+	tax_inclusive=1 reads `amount` as the price with the tax in it."""
 	res = frappe.get_doc("Reservation", reservation)
 	if res.status not in ("Confirmed", "Checked In", "Checked Out"):
 		frappe.throw("Reservation is not active.")
@@ -3309,12 +3348,13 @@ def post_stay_charge(reservation: str, charge_type: str, description: str,
 	# GST is decided by the hotel's tax rules, not by the caller's guess:
 	# food & beverage carries the F&B rate (5% in India), not 12/18.
 	gst_rate = _resolve_charge_gst(res.property, charge_type, description,
-	                               is_alcohol, gst_rate)
+	                               is_alcohol, gst_rate, has_stay=True)
 	folio_name = target_folio(res, charge_type, is_alcohol)
 	out = _post_folio_charge(folio_name, charge_type, description, amount,
 	                         gst_rate, is_alcohol=is_alcohol,
 	                         reservation=res.name,
-	                         levy=None if levy is None else cint(levy))
+	                         levy=None if levy is None else cint(levy),
+	                         tax_inclusive=bool(cint(tax_inclusive)))
 	return {"folio": folio_name, "folio_type": out.get("folio_type"),
 	        "balance": out.get("balance")}
 
@@ -3427,7 +3467,7 @@ def update_occupants(reservation: str, occupants):
 	               for o in (doc.get("occupants") or [])}
 	existing_photos = {o.name: o.get("photo")
 	                   for o in (doc.get("occupants") or [])}
-	carried = ("full_name", "age", "gender", "nationality", "id_type", "id_number", "phone")
+	carried = ("full_name", "age", "date_of_birth", "gender", "nationality", "id_type", "id_number", "phone")
 	existing_rows = {o.name: {k: o.get(k) for k in carried}
 	                 for o in (doc.get("occupants") or [])}
 	# who arrived (or left) when: kept for rows the client sends back without
@@ -3465,6 +3505,7 @@ def update_occupants(reservation: str, occupants):
 		row = {
 			"full_name": o["full_name"].strip(),
 			"age": o.get("age") or None,
+			"date_of_birth": o.get("date_of_birth") or None,
 			"gender": o.get("gender") or "",
 			"nationality": nationality,
 			"id_type": o.get("id_type") or "",
@@ -3478,6 +3519,10 @@ def update_occupants(reservation: str, occupants):
 			"from_precheckin": listed_online[o["row"]] if o.get("row") in listed_online
 			                   else online_by_name.get(o["full_name"].strip().casefold()) or 0,
 		}
+		from kamra.guest_levies import age_on
+		born = age_on(row["date_of_birth"], doc.check_in_date)
+		if born is not None:
+			row["age"] = born or None
 		row.update(_occupant_times(
 			o, existing_times.get(o.get("row"))
 			or times_by_name.get(row["full_name"].casefold()), in_house_now))
@@ -4177,8 +4222,8 @@ def addon_catalogue(folio: str):
 def post_addon(folio: str, experience: str, qty: float = 1,
                pin: str | None = None, reason_code: str | None = None):
 	"""Put an add-on from the catalogue on an open folio, `qty` of them.
-	A Charge add-on posts like a hand-posted extra (tax on top, the levy
-	where extras carry it). A Credit add-on (a voucher or package credit)
+	A Charge add-on posts like a hand-posted extra (the tax on top, or inside
+	where price lists include it; the levy where extras carry it). A Credit add-on (a voucher or package credit)
 	is an allowance of the same price: a minus line that reverses tax at
 	the add-on's rate, under the property's allowance approval, PIN and
 	voucher serial, exactly as Pass an allowance."""
@@ -4196,12 +4241,16 @@ def post_addon(folio: str, experience: str, qty: float = 1,
 		frappe.throw(_("Quantity must be a whole number above zero."))
 	amount = round(flt(exp.price) * qty, digits)
 	name = exp.experience_name if qty == 1 else f"{exp.experience_name} x {int(qty)}"
+	from kamra.localization import list_prices_include_tax
+	tax_in = list_prices_include_tax(doc.property)
 	if exp.posts_as == "Credit":
+		if tax_in:  # an allowance is typed before tax
+			amount = amount / (1 + flt(exp.gst_rate) / 100)
 		return post_allowance(folio, amount, reason=name, gst_rate=flt(exp.gst_rate),
 		                      pin=pin, reason_code=reason_code)
 	_check_charge_amount_and_tax(doc.property, amount, exp.gst_rate)
 	_post_folio_charge(folio, "Misc", name, amount, flt(exp.gst_rate),
-	                   levy=1, rate_is_final=True)
+	                   levy=1, rate_is_final=True, tax_inclusive=tax_in)
 	return {"ok": True, "folio": folio}
 
 
@@ -4291,7 +4340,7 @@ def _cap_discount_to_open_balance(doc, lines: list[dict]) -> list[dict]:
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Finance", "Front Desk", "Kamra Agent")
+@require_perm("Folio", "bill")
 def post_discount(folio: str, value: float = 0, kind: str = "Percent",
                   basis: str = "Stay", reason: str = "",
                   reason_code: str | None = None, pin: str | None = None,
@@ -4870,6 +4919,8 @@ def folio_invoice(folio: str):
 			"reservation": res.name,
 			"check_in": str(res.check_in_date),
 			"check_out": str(res.check_out_date),
+			# when the service was rendered, which a tax invoice has to state
+			"service_period": {"from": str(res.check_in_date), "to": str(res.check_out_date)},
 			"arrival": str(res.get("actual_check_in") or "") or None,
 			"departure": str(res.get("actual_check_out") or "") or None,
 			"nights": res.nights, "room": res.room,
@@ -4886,6 +4937,8 @@ def folio_invoice(folio: str):
 		# the levy added up, for the switch on the bill
 		"levy_total": levy_totals(doc, prop),
 		"levy_combined": combined_for_user(),
+		# levies by guest age, apart from what the hotel sells (Kurtaxe)
+		"guest_levies": _invoice_guest_levies(doc, prop),
 		# where staff choose the levy on a charge they post
 		"levy": levy_for_screen(doc.property),
 		# a charge typed at the desk starts as the property quotes its rates
@@ -4893,6 +4946,7 @@ def folio_invoice(folio: str):
 		"summary_by_head": sorted(by_head.values(), key=lambda h: -h["total"]),
 		"tax_summary": [
 			{"rate": rate, "taxable": v["taxable"], "total_tax": v["tax"],
+			 "gross": v["taxable"] + v["tax"],
 			 "parts": [{"label": label.upper(),
 			            "rate": round(rate * float(share), 4),
 			            "amount": v["tax"] * float(share)}
@@ -4908,6 +4962,28 @@ def folio_invoice(folio: str):
 			for rate, v in sorted(by_rate.items())
 		],
 	}
+
+
+def _invoice_guest_levies(folio, prop) -> list[dict]:
+	"""The bill's levies by guest age, one row per name, rate and tax, with
+	what was voided or corrected taken out. Empty for any other levy."""
+	from kamra.guest_levies import by_age
+	if not by_age(prop):
+		return []
+	names = {c.name: c.description for c in folio.charges}
+	rows: dict = {}
+	for c in folio.charges:
+		if c.charge_type != "Room Levy" or c.get("levy_link"):
+			continue
+		label = (names.get(c.get("reversal_of")) or c.description or "").rpartition(" × ")[0]
+		rate = abs(flt(c.rate))
+		row = rows.setdefault((label, rate, flt(c.gst_rate)), {
+			"label": label, "rate": rate, "tax_rate": flt(c.gst_rate),
+			"guest_nights": 0, "amount": 0.0, "tax": 0.0})
+		row["guest_nights"] += flt(c.qty) * (-1 if flt(c.amount) < 0 else 1)
+		row["amount"] = round(row["amount"] + flt(c.amount), 6)
+		row["tax"] = round(row["tax"] + flt(c.gst_amount), 6)
+	return [r for r in rows.values() if r["guest_nights"]]
 
 
 def _folio_statement(lines: list, payments: list,
@@ -6572,7 +6648,8 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
             over_capacity_guests: int = 0,
             over_capacity_charge: float = 0,
             pets: int = 0,
-            levy_exempt: int = 0):
+            levy_exempt: int = 0,
+            child_ages=None):
 	"""Walk-in in one step: book, register the ID, check into the chosen
 	room and take the money - the counter flow that used to be four screens.
 
@@ -6645,7 +6722,7 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 		over_capacity_reason=over_capacity_reason,
 		over_capacity_guests=over_capacity_guests,
 		over_capacity_charge=over_capacity_charge, pets=pets,
-		levy_exempt=levy_exempt)
+		levy_exempt=levy_exempt, child_ages=child_ages)
 	reservation = booked["reservation"]
 	folio_filter = {"reservation": reservation, "folio_type": "Guest"}
 
@@ -6882,6 +6959,33 @@ def cancellation_tier_for(property: str, days_before: int) -> dict | None:
 	        "charge_pct": float(last.charge_pct or 0), "label": last.label}
 
 
+def cancellation_rule(property: str, days_before: int, rules: dict,
+                      policy: dict) -> tuple[str, dict | None]:
+	"""(fee basis, tier) for a cancellation this many days before arrival;
+	the basis is "None" while cancelling is free.
+
+	The property's own rule (tiers, else the single window) comes first. A
+	season with an earlier deadline (`rules` from stay_season_rules) then
+	charges its fee where the property would still be free, and the full stay
+	when it says so. It never makes a cancellation cheaper."""
+	tier = cancellation_tier_for(property, days_before)
+	if tier:
+		basis = f"{tier['charge_pct']:g}% of stay" if tier["charge_pct"] > 0 else "None"
+	else:
+		basis = policy.get("cancellation_fee") or "None"
+		if days_before >= int(policy.get("free_cancel_days") or 0):
+			basis = "None"
+	deadline = int(rules.get("free_cancel_days") or 0)
+	if deadline and days_before < deadline:
+		fee = rules.get("late_cancel_fee") or policy.get("cancellation_fee") or ""
+		if fee == "Full Stay":
+			return fee, None
+		if basis == "None":
+			# a deadline always means something, even where the usual fee is none
+			return "First Night", None
+	return basis, tier
+
+
 def _cancellation_terms(res):
 	"""Policy + fee estimate for a reservation, before anyone commits."""
 	from frappe.utils import date_diff
@@ -6896,43 +7000,46 @@ def _cancellation_terms(res):
 	from kamra.pricing import stay_season_rules
 
 	rules = stay_season_rules(res.property, res.check_in_date,
-	                          res.check_out_date, res.room_type)
+	                          res.check_out_date, res.room_type,
+	                          rate_plan=res.rate_plan)
 	if rules["non_refundable"]:
-		# Peak dates are sold on the understanding that they are not given
-		# back; no band of the policy applies.
+		# Peak dates, and a non-refundable rate, are sold on the understanding
+		# that they are not given back; no band of the policy applies.
 		return {
 			"days_before_arrival": days_before,
 			"free_cancel_days": int(policy.free_cancel_days or 0),
 			"inside_window": True,
 			"fee_basis": "100% of stay",
 			"tier": {"days_before": days_before, "charge_pct": 100.0,
-			         "label": rules["season"] or "Non-refundable dates"},
+			         "label": rules["non_refundable_plan"] or rules["season"] or "Non-refundable dates"},
 			"non_refundable_season": rules["season"],
+			"non_refundable_plan": rules["non_refundable_plan"],
 			"estimated_fee": percent_fee(res, 100),
 		}
 
-	tier = cancellation_tier_for(res.property, days_before)
+	basis, tier = cancellation_rule(res.property, days_before, rules, policy)
+	usual = int(policy.free_cancel_days or 0)
+	terms = {
+		"days_before_arrival": days_before,
+		"free_cancel_days": max(usual, rules["free_cancel_days"]),
+		"cancel_season": rules["cancel_season"] if rules["free_cancel_days"] > usual else None,
+	}
 	if tier:
 		pct = tier["charge_pct"]
 		return {
-			"days_before_arrival": days_before,
-			"free_cancel_days": int(policy.free_cancel_days or 0),
+			**terms,
 			"inside_window": pct > 0,
 			"fee_basis": f"{pct:g}% of stay",
 			"tier": tier,
 			"estimated_fee": percent_fee(res, pct) if pct else 0.0,
 		}
-
-	inside_window = days_before < int(policy.free_cancel_days or 0)
-	basis = policy.cancellation_fee or "None"
-	fee = policy_fee(res, basis) if inside_window and basis != "None" else 0.0
+	charged = basis != "None"
 	return {
-		"days_before_arrival": days_before,
-		"free_cancel_days": int(policy.free_cancel_days or 0),
-		"inside_window": inside_window,
-		"fee_basis": basis,
+		**terms,
+		"inside_window": charged or days_before < usual,
+		"fee_basis": basis if charged else policy.cancellation_fee or "None",
 		"tier": None,
-		"estimated_fee": fee,
+		"estimated_fee": policy_fee(res, basis) if charged else 0.0,
 	}
 
 
@@ -9302,6 +9409,7 @@ def set_levy_exempt(reservation: str, exempt: int, reason: str = "", dry_run: in
 	if cint(doc.get("levy_exempt")) == want:
 		return {"ok": True, "changed": False}
 	from kamra.folio import post_missing_levy, posted_levy_lines, void_charge
+	from kamra.guest_levies import EXEMPTED
 	lines = posted_levy_lines(doc.name) if want else []
 	if cint(dry_run):
 		return {"ok": True, "changed": False, "levy_lines": lines}
@@ -9315,7 +9423,7 @@ def set_levy_exempt(reservation: str, exempt: int, reason: str = "", dry_run: in
 			frappe.throw(_("A levy line is on an invoiced folio. Post an allowance "
 			               "there, or cancel the invoice first."))
 	for r in lines:
-		void_charge(r.folio, r.row, f"City tax exemption: {reason.strip()}")
+		void_charge(r.folio, r.row, f"{EXEMPTED}: {reason.strip()}")
 	doc.levy_exempt = want
 	posted = 0 if want else post_missing_levy(doc)
 	doc.save()
@@ -9553,11 +9661,14 @@ def _booking_property_policy(property: str) -> dict:
 		 "room_levy_basis", "room_levy_percent", "room_levy_amount", "room_levy_label"],
 		as_dict=True,
 	) or {}
+	# a levy by guest age: the booking form asks for the children's ages
+	from kamra.guest_levies import by_age
+	prop["levy_by_age"] = int(by_age(prop))
 	# the desk can exempt one stay from the levy (city tax) when there is one
 	fixed = (prop.pop("room_levy_basis", None) or "Percent of room rate") != "Percent of room rate"
 	levy = prop.pop("room_levy_amount", 0) if fixed else prop.get("room_levy_percent")
 	prop.pop("room_levy_percent", None)
-	prop["has_levy"] = int(float(levy or 0) > 0)
+	prop["has_levy"] = int(float(levy or 0) > 0 or prop["levy_by_age"])
 	prop["room_levy_label"] = prop.get("room_levy_label") or "Room levy"
 	# the property's standard times: the booking dialog offers them as the
 	# arrival and departure time of an overnight stay
@@ -9592,7 +9703,8 @@ def get_quote(property: str, room_type: str, check_in_date: str,
               check_out_time: str | None = None,
               night_prices=None, levy_exempt: int = 0,
               agreed_rate: float | None = None,
-              override_package: int | bool = 0):
+              override_package: int | bool = 0,
+              child_ages=None):
 	"""Price a stay. With a company and no rate plan, the company's
 	negotiated plan applies - the same plan create_booking stores.
 	check_in_time / check_out_time price an hourly or block day-use plan.
@@ -9601,7 +9713,10 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 	prices those nights at the typed figure - tax included when the
 	property's rates include tax - and the rest at the rate card. A voucher,
 	rate plan, long-stay discount or holiday package with typed nights is
-	refused."""
+	refused.
+
+	child_ages (a list, or "3,8,13": one per child) prices a levy charged by
+	guest age, and leaves out children at or under the room type's free age."""
 	from kamra.booking_refs import (resolve_meal_plan, resolve_rate_plan,
 	                                resolve_room_type)
 	from kamra.pricing import quote
@@ -9633,8 +9748,15 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 	typed = _check_night_prices(
 		property, room_type, check_in_date, check_out_date, night_prices,
 		voucher_code=voucher_code, rate_plan=rate_plan, company=company)
+	from kamra.guest_levies import by_age, parse_ages, party
+	ages = parse_ages(child_ages)
+	charged = int(children)
+	if ages and by_age(frappe.get_cached_doc("Property", property)):
+		free = frappe.db.get_value("Room Type", room_type, "free_child_age")
+		free = 6 if free is None else int(free)  # as Reservation.billable_children
+		charged = max(0, charged - sum(1 for a in ages if a <= free))
 	q = quote(property, room_type, check_in_date, check_out_date,
-	          int(adults), int(children), meal_plan or None,
+	          int(adults), charged, meal_plan or None,
 	          rate_plan or None, voucher_code or None,
 	          over_capacity_charge=float(over_capacity_charge or 0),
 	          pets=int(pets or 0), company=company or None,
@@ -9642,11 +9764,13 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 	          check_out_time=check_out_time or None,
 	          night_prices=[{"date": d, "price": str(p)} for d, p in typed.items()],
 	          levy_exempt=bool(int(levy_exempt or 0)),
+	          levy_guests=party(adults, children, ages),
 	          agreed_rate=agreed_val if (agreed_val and agreed_val > 0) else None,
 	          override_package=override_pkg_flag)
 	if isinstance(q, dict):
 		q["cancellation"] = cancellation_outlook(
-			property, room_type, check_in_date, check_out_date)
+			property, room_type, check_in_date, check_out_date,
+			q.get("rate_plan") or rate_plan or None)  # a company's own plan too
 	return q
 
 
@@ -9658,7 +9782,7 @@ def _fee_label(basis: str) -> str:
 
 
 def cancellation_outlook(property: str, room_type: str, check_in_date: str,
-                         check_out_date: str) -> dict:
+                         check_out_date: str, rate_plan: str | None = None) -> dict:
 	"""The cancellation terms a quote can promise, decided by the same rules
 	cancellation_preview applies when someone actually cancels (season,
 	tiers, then the single free window) - evaluated from today, so a window
@@ -9672,26 +9796,24 @@ def cancellation_outlook(property: str, room_type: str, check_in_date: str,
 
 	days_now = date_diff(check_in_date, nowdate())
 	rules = stay_season_rules(property, check_in_date, check_out_date,
-	                          room_type)
+	                          room_type, rate_plan=rate_plan)
 	if rules["non_refundable"]:
 		return {"free_now": False, "free_until": None,
 		        "fee_basis": "100% of stay",
 		        "fee_label": _fee_label("100% of stay"),
+		        "non_refundable_plan": rules["non_refundable_plan"],
 		        "non_refundable_season": rules["season"]
 		        or "Non-refundable dates"}
 
+	policy = frappe.db.get_value(
+		"Property", property, ["free_cancel_days", "cancellation_fee"],
+		as_dict=True)
+
 	def charge(d: int) -> tuple[bool, str]:
 		"""(charged?, basis) for a cancellation d days before arrival -
-		the branch _cancellation_terms takes."""
-		tier = cancellation_tier_for(property, d)
-		if tier:
-			return tier["charge_pct"] > 0, f"{tier['charge_pct']:g}% of stay"
-		policy = frappe.db.get_value(
-			"Property", property, ["free_cancel_days", "cancellation_fee"],
-			as_dict=True)
-		basis = policy.cancellation_fee or "None"
-		inside = d < int(policy.free_cancel_days or 0)
-		return inside and basis != "None", basis
+		the rule _cancellation_terms applies."""
+		basis, _tier = cancellation_rule(property, d, rules, policy)
+		return basis != "None", basis
 
 	charged_now, basis_now = charge(days_now)
 	if charged_now:
@@ -9700,16 +9822,16 @@ def cancellation_outlook(property: str, room_type: str, check_in_date: str,
 		        "non_refundable_season": None}
 
 	# free today: walk towards arrival to the first day that costs. Charges
-	# only change where a tier band starts or where the free window ends,
-	# so those are the only days worth asking about.
-	free_days = int(frappe.db.get_value(
-		"Property", property, "free_cancel_days") or 0)
+	# only change where a tier band starts or where a free window (the
+	# property's or a season's) ends, so only those days are worth asking about.
+	free_days = int(policy.free_cancel_days or 0)
 	tiers = frappe.get_all(
 		"Cancellation Tier",
 		filters={"parenttype": "Property", "parentfield": "cancellation_tiers",
 		         "parent": property},
 		pluck="days_before")
-	edges = {int(t or 0) - 1 for t in tiers} | {free_days - 1, -1}
+	edges = {int(t or 0) - 1 for t in tiers} | {
+		free_days - 1, rules["free_cancel_days"] - 1, -1}
 	for d in sorted((e for e in edges if e < days_now), reverse=True):
 		charged, basis = charge(d)
 		if charged:
@@ -10107,7 +10229,8 @@ def create_booking(property: str, room_type: str, check_in_date: str,
                    night_prices=None,
                    agreed_rate: float | None = None,
                    override_package: int | bool = 0,
-                   package_override_reason: str | None = None):
+                   package_override_reason: str | None = None,
+                   child_ages=None):
 	"""One-call booking: attach to an existing guest profile when given,
 	else reuse a profile whose phone and full name both match (a
 	blacklisted phone always resolves to its profile) / create one.
@@ -10285,6 +10408,7 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 	elif not int(waitlist or 0):
 		lock_sius_for_booking(property, room_type)
 
+	from kamra.guest_levies import ages_text, parse_ages
 	doc = frappe.get_doc({
 		"doctype": "Reservation",
 		"property": property,
@@ -10297,6 +10421,7 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 		"children": int(children),
 		"pets": max(0, int(pets or 0)),
 		"levy_exempt": 1 if int(levy_exempt or 0) else 0,
+		"child_ages": ages_text(parse_ages(child_ages)),
 		"meal_plan": meal_plan or None,
 		"rate_plan": rate_plan or None,
 		"voucher": voucher,
@@ -11666,7 +11791,7 @@ BULK_MAX = 100
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Front Desk", "Night Auditor", "Kamra Agent")
+@require_perm("Reservation", "check_in_out")
 def bulk_stays(action: str, reservations, reason: str = "Guest request"):
 	"""Check in, check out or cancel several stays at once (a group, a busy
 	morning). Each stay goes through the same call as one at a time -

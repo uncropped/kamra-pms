@@ -14,6 +14,7 @@
   "status",
   "visits_used",
   "amount",
+  "tax",
   "paid",
   "payment_mode",
   "renewed_from",
@@ -95,6 +96,14 @@
    "default": "0"
   },
   {
+   "default": "0",
+   "description": "Included in the amount",
+   "fieldname": "tax",
+   "fieldtype": "Currency",
+   "label": "Tax",
+   "read_only": 1
+  },
+  {
    "fieldname": "paid",
    "fieldtype": "Check",
    "label": "Paid",
@@ -173,7 +182,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-25 12:00:00.000000",
+ "modified": "2026-12-28 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Recreation Membership",

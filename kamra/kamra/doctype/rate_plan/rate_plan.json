@@ -15,6 +15,7 @@
   "modifier_type",
   "modifier_value",
   "own_prices",
+  "non_refundable",
   "cancellation_policy",
   "is_default",
   "disabled",
@@ -72,6 +73,13 @@
    "fieldname": "own_prices",
    "fieldtype": "Check",
    "label": "Own nightly prices"
+  },
+  {
+   "fieldname": "non_refundable",
+   "fieldtype": "Check",
+   "label": "Non-refundable",
+   "default": "0",
+   "description": "On: cancelling a booking on this plan costs the full stay, whatever the property or the season allows, and the whole amount is due in advance."
   },
   {
    "fieldname": "cancellation_policy",

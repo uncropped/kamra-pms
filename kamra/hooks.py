@@ -166,6 +166,7 @@ kamra_localization = {
 	"Brasil": "kamra.localization.brazil",
 	"Nicaragua": "kamra.localization.nicaragua",
 	"Germany": "kamra.localization.germany",
+	"Switzerland": "kamra.localization.switzerland",
 	"Philippines": "kamra.localization.philippines",
 	# Frappe's Country record is "Lao Peoples Democratic Republic"
 	"Lao Peoples Democratic Republic": "kamra.localization.laos",
@@ -325,13 +326,13 @@ after_migrate = ["kamra.install.after_migrate"]
 # kamra_strict_property_scope site setting; with it off these add nothing.
 _PROPERTY_SCOPED = (
 	"Agent Action Log", "Agent Decision", "AI Assistant Settings", "Allowance Request", "Banquet Checklist Template",
-	"Banquet Dish", "Banquet Function Task", "Banquet Menu",
+	"Banquet Dish", "Banquet Event Template", "Banquet Function Task", "Banquet Menu", "Banquet Package",
 	"Banquet Service Item", "Cancelled Invoice", "Cash Transfer", "Cashier", "Cashier Session", "Cashier Terminal",
 	"Cashier Transaction", "Channel ARI Outbox", "Channel Manager Connection", "Cleaning Checklist",
 	"Channel Provider Connection", "City Ledger Account", "City Ledger Entry",
 	"Copilot Conversation", "Credit Note", "Discount Voucher", "ERPNext Sync Log", "Exchange Rate",
 	"Exchange Transaction", "Experience", "Experience Booking", "Experience Session", "External POS Charge", "Floor", "Folio", "Folio Ledger Entry",
-	"Folio Reprint", "Group Booking", "Holiday Package", "Housekeeping Task", "Hurdle Rate",
+	"Folio Reprint", "Group Booking", "Guest Levy Night", "Holiday Package", "Housekeeping Task", "Hurdle Rate",
 	"Ingredient", "Ingredient Ledger Entry", "Ingredient Stock", "Kamra Custom Report", "Kamra Notification", "Kitchen Printer",
 	"Laundry Order", "Laundry Rate", "Lost And Found Item", "Loyalty Point Entry", "MCP OAuth Grant",
 	"Meal Plan", "Menu Item", "Menu Modifier Group", "Menu Modifier Option", "Night Audit Log", "Night Audit Run", "Outbound Webhook",
@@ -349,6 +350,8 @@ _PROPERTY_SCOPED = (
 	"Tax Withheld", "Transaction Code", "Turnaway", "Turnover Profile", "Vendor", "Vendor Bill", "Venue", "Venue Booking",
 	"Wake-up Call",
 	"WhatsApp Message", "ZATCA Invoice", "ZATCA Settings",
+	"Company Payment Request", "Daily KPI Snapshot", "Guest Outreach", "Guest Review", "Kamra Notification Read",
+	"OTA Message", "Room Asset", "Room Asset Count", "Room Asset Item", "Room Asset Room", "Unit Owner", "iCal Feed",
 )
 
 # These hang from a channel connection and have no property field: they are

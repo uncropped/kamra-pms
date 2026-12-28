@@ -339,7 +339,7 @@ def deliver_laundry(order: str, shortage_note: str | None = None):
 		# the services tax rate comes from the property's country pack
 		# (18% GST in India, the standard VAT elsewhere), resolved here on
 		# the server - never from the caller
-		from kamra.localization import pack_for, services_tax_rate
+		from kamra.localization import list_prices_include_tax, pack_for, services_tax_rate
 		rate = services_tax_rate(pack_for(doc.property), doc.property)
 		with act_as(AGENT_EMAIL):
 			from kamra.api import post_stay_charge
@@ -347,7 +347,8 @@ def deliver_laundry(order: str, shortage_note: str | None = None):
 				doc.reservation, "Laundry",
 				f"Laundry{' (express)' if doc.express else ''}: "
 				f"{detail} ({doc.name})",
-				float(doc.total), gst_rate=rate, levy=1)
+				float(doc.total), gst_rate=rate, levy=1,
+				tax_inclusive=int(list_prices_include_tax(doc.property)))
 			posted = True
 	doc.posted_to_folio = 1 if posted else 0
 	doc.save()

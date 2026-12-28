@@ -15,6 +15,7 @@ import { useT, t as translate } from "../lib/i18n"
 import { cn } from "../lib/utils"
 import { Button } from "./ui/button"
 import CameraCapture from "./CameraCapture"
+import ChildAges, { agesToSend, sizeAges, type ChildAge } from "./ChildAges"
 import IdScan, { type IdRead } from "./IdScan"
 import ChangeGuestDialog from "./ChangeGuestDialog"
 import NationalityList from "./NationalityList"
@@ -67,8 +68,12 @@ const inputCls =
 
 type Shot = { who: "main" } | { who: number; kind: "id" | "photo" }
 
-export default function CheckInGuests({ reservation, guest, guestName, guestPhone, onlineCheckIn, guestHasPhoto,
+export default function CheckInGuests({ childAges, agesNeedCheck, reservation, guest, guestName, guestPhone, onlineCheckIn, guestHasPhoto,
   adults, children, occupants, idTypes, onChanged, onMainRead: fillMain }: {
+  /** ages on the booking, e.g. "4, 8"; the levy by age reads them */
+  childAges?: string | null
+  /** a child's age is missing: the levy assumes one */
+  agesNeedCheck?: boolean
   reservation: string
   guest: string | null
   guestName: string
@@ -89,6 +94,8 @@ export default function CheckInGuests({ reservation, guest, guestName, guestPhon
   const [rows, setRows] = useState<Draft[]>(() =>
     Array.from({ length: others }, (_, i) => draft(occupants[i])))
   const [dirty, setDirty] = useState(false)
+  const [ages, setAges] = useState<ChildAge[]>(() =>
+    sizeAges((childAges ?? "").split(",").filter((a) => a.trim()).map(Number), children))
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [scanning, setScanning] = useState<"main" | number | null>(null)
@@ -187,6 +194,28 @@ export default function CheckInGuests({ reservation, guest, guestName, guestPhon
           {t("{adults} adults, {children} children on the booking", { adults: adults || 1, children: children || 0 })}
         </span>
       </div>
+
+      {agesNeedCheck && children > 0 && (
+        <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3">
+          <p className="text-sm text-amber-900">
+            {t("Ask for the children's ages. The levy is charged at an assumed age until then.")}
+          </p>
+          <ChildAges ages={ages} onChange={setAges} selectCls={inputCls} note="" />
+          <Button type="button" variant="outline" disabled={busy || !agesToSend(ages)}
+            onClick={() => busyDo(async () => {
+              const out = await call<{ invoiced_nights: string[] }>("kamra.guest_levies.confirm_child_ages", {
+                reservation, child_ages: agesToSend(ages),
+              })
+              onChanged()
+              if (out.invoiced_nights.length)
+                throw new Error(t("These nights are already invoiced and keep their levy: {dates}. Post an allowance if it was too high.", {
+                  dates: out.invoiced_nights.join(", "),
+                }))
+            })}>
+            {t("Save ages")}
+          </Button>
+        </div>
+      )}
 
       {/* main guest: the details form above edits them; here the photo and scan */}
       <div className="rounded-xl border border-zinc-200 bg-white p-3">

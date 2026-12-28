@@ -5,7 +5,7 @@ outline: 2
 # REST API reference
 
 Every endpoint below is a whitelisted function - the same governed layer
-the UI and the AI use. **746 endpoints**, generated from the source
+the UI and the AI use. **748 endpoints**, generated from the source
 (`docs-site/gen_api.py`), so this page always matches the code.
 
 ## Calling convention
@@ -30,12 +30,20 @@ Content-Type: application/json
 
 ## Core (front desk, folios, guests, rooms)
 
+### `kamra.api.plan_lock`
+
+**GET/POST**
+
+For the launcher and Settings: the plan's modules (None = no cap), the
+modules it leaves locked, and where the owner unlocks them.
+
 ### `kamra.api.enabled_modules`
 
 **GET/POST** · permission: `Property: view_modules` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Revenue Manager`, `Housekeeping`, `Kamra Agent`, `Housekeeping Supervisor`, `Night Auditor`, `F&B Manager`
 
 Which parts of Kamra this property runs. Empty setting = all of
-them, so an existing property keeps working untouched.
+them, so an existing property keeps working untouched. Capped at the
+Kamra Cloud plan (plan_modules).
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -799,6 +807,22 @@ Day-use hours are billed from the booked time, so neither moves the bill.
 | `reason` | no | `None` |
 | `pin` | no | `None` |
 
+### `kamra.api.fixed_charge_tax`
+
+**GET/POST** · permission: `Property: view_locale` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Revenue Manager`, `Housekeeping`, `Kamra Agent`, `Housekeeping Supervisor`, `Night Auditor`, `F&B Manager`, `Kamra Service Account`
+
+For a charge form: the tax rate this charge will get whatever is
+picked, or null where the picked rate counts. `has_stay`: the bill
+belongs to a guest who sleeps here.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+| `charge_type` | yes |  |
+| `description` | no | `''` |
+| `is_alcohol` | no | `0` |
+| `has_stay` | no | `1` |
+
 ### `kamra.api.void_folio_charge`
 
 **GET/POST** · permission: `Folio: bill` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Kamra Agent`
@@ -819,7 +843,7 @@ actions for humans; agents are accountable through the action log.
 
 ### `kamra.api.correct_folio_charge`
 
-**POST** · roles: `Finance`, `Front Desk`, `Kamra Agent`
+**POST** · permission: `Folio: bill` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Kamra Agent`
 
 Correct a posted line on an open folio without editing it: a reversal
 of the original and a repost with the right amount, tax rate or charge
@@ -848,6 +872,7 @@ idempotency_key returns the first correction.
 Post a charge to a stay letting the billing rules pick the folio -
 corporate room/meals land on the Company folio, alcohol and anything
 unruled lands on the guest. The agent-facing way to post charges.
+tax_inclusive=1 reads `amount` as the price with the tax in it.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -858,6 +883,7 @@ unruled lands on the guest. The agent-facing way to post charges.
 | `gst_rate` | no | `0` |
 | `is_alcohol` | no | `0` |
 | `levy` | no | `None` |
+| `tax_inclusive` | no | `0` |
 
 ### `kamra.api.set_billing_rules`
 
@@ -1180,8 +1206,8 @@ a Charge adds to the bill, a Credit comes off it (post_addon).
 **POST** · permission: `Folio: bill` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Kamra Agent`
 
 Put an add-on from the catalogue on an open folio, `qty` of them.
-A Charge add-on posts like a hand-posted extra (tax on top, the levy
-where extras carry it). A Credit add-on (a voucher or package credit)
+A Charge add-on posts like a hand-posted extra (the tax on top, or inside
+where price lists include it; the levy where extras carry it). A Credit add-on (a voucher or package credit)
 is an allowance of the same price: a minus line that reverses tax at
 the add-on's rate, under the property's allowance approval, PIN and
 voucher serial, exactly as Pass an allowance.
@@ -1196,7 +1222,7 @@ voucher serial, exactly as Pass an allowance.
 
 ### `kamra.api.post_discount`
 
-**POST** · roles: `Finance`, `Front Desk`, `Kamra Agent`
+**POST** · permission: `Folio: bill` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Kamra Agent`
 
 Give a discount on the room nights already on the bill: a percent, or
 an amount for the whole stay or per room night. A promo code
@@ -1799,6 +1825,7 @@ stay (levy_exempt): the stay saved is the one the desk was quoted.
 | `over_capacity_charge` | no | `0` |
 | `pets` | no | `0` |
 | `levy_exempt` | no | `0` |
+| `child_ages` | no | `None` |
 
 ### `kamra.api.upload_occupant_id`
 
@@ -2506,6 +2533,9 @@ property's rates include tax - and the rest at the rate card. A voucher,
 rate plan, long-stay discount or holiday package with typed nights is
 refused.
 
+child_ages (a list, or "3,8,13": one per child) prices a levy charged by
+guest age, and leaves out children at or under the room type's free age.
+
 | Param | Required | Default |
 | --- | --- | --- |
 | `property` | yes |  |
@@ -2526,6 +2556,7 @@ refused.
 | `levy_exempt` | no | `0` |
 | `agreed_rate` | no | `None` |
 | `override_package` | no | `0` |
+| `child_ages` | no | `None` |
 
 ### `kamra.api.create_booking`
 
@@ -2620,6 +2651,7 @@ total or group block rate with typed nights is refused.
 | `agreed_rate` | no | `None` |
 | `override_package` | no | `0` |
 | `package_override_reason` | no | `None` |
+| `child_ages` | no | `None` |
 
 ### `kamra.api.waitlist`
 
@@ -2944,7 +2976,7 @@ the rooming list, the tied event and the master folio.
 
 ### `kamra.api.bulk_stays`
 
-**POST** · roles: `Front Desk`, `Night Auditor`, `Kamra Agent`
+**POST** · permission: `Reservation: check_in_out` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Kamra Agent`, `Night Auditor`
 
 Check in, check out or cancel several stays at once (a group, a busy
 morning). Each stay goes through the same call as one at a time -
@@ -5944,7 +5976,10 @@ Facilities, who is inside, plans and customers for the desk.
 **POST** · roles: `Hotel Admin`
 
 `facilities` (a list) is the access the plan gives: those facilities
-only. Leave it and `facility` blank for every facility.
+only. Leave it and `facility` blank for every facility. The plan lasts
+`period_count` periods for `price` in all. `visit_limit` is for the whole
+membership, or for each Week or Month of it (`limit_per`), and counts
+every visit, or `limited_facility` only.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -5958,6 +5993,9 @@ only. Leave it and `facility` blank for every facility.
 | `facilities` | no | `None` |
 | `members_allowed` | no | `0` |
 | `visit_limit_per` | no | `'Each person'` |
+| `period_count` | no | `1` |
+| `limit_per` | no | `None` |
+| `limited_facility` | no | `None` |
 
 ### `kamra.recreation.register_customer`
 
@@ -9075,9 +9113,10 @@ Read-only.
 **GET/POST** · permission: `City Ledger Entry: view_financials` · default roles: `System Manager`, `Hotel Admin`, `Finance`, `Kamra Agent`
 
 A management P&L for the period, before tax: revenue by department
-(rooms, food and beverage, banquets, other, less allowances) and
+(rooms, food and beverage, banquets, spa, other, less allowances) and
 expenses (approved supplier bills by category on their bill date, petty
-cash by category, cash paid out from the tills). Credit notes on
+cash by category, cash paid out from the tills, the lodging levy paid
+out of the room price). Credit notes on
 closed bills count under allowances. Not statutory accounts: payroll, depreciation and anything
 paid outside Kamra are not in it.
 
@@ -9094,8 +9133,8 @@ paid outside Kamra are not in it.
 What is owed to the hotel and what it owes, as of a date (default
 today): guest ledger and city ledger against advance deposits and
 supplier bills, plus cash in open tills when the date is today. Tax
-collected this month is shown for reference, not in the totals: Kamra
-does not record tax paid to the government. Not a full balance sheet:
+collected and guest levies due this month are shown for reference, not in
+the totals: Kamra does not record what was paid to the authorities. Not a full balance sheet:
 the bank, fixed assets, loans and equity are not in Kamra.
 
 | Param | Required | Default |
@@ -9709,7 +9748,8 @@ early, or anything else stops a check-out: use the full Check out then.
 
 **GET/POST**
 
-Language codes sign-in, the staff app and guest pages may offer.
+Language codes sign-in, the staff app and guest pages may offer, and
+the one the staff app starts in.
 
 English is always included. With nothing saved, every shipped language
 is included.

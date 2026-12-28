@@ -9,6 +9,7 @@ from unittest.mock import patch
 import frappe
 
 from kamra import notifications
+from kamra.api import OPT_IN_MODULES
 from kamra.tests.audit_fixtures import PROP_A, AuditTestCase, ensure_user, make_property
 
 HK = "ut-bell-hk@example.com"
@@ -48,7 +49,7 @@ class TestNotificationBell(AuditTestCase):
 		self.assertIn("front-desk", notifications.visible_modules(PROP_A, DESK))
 		self.assertNotIn("events", notifications.visible_modules(PROP_A, HK))
 		self.assertEqual(notifications.visible_modules(PROP_A, "Administrator"),
-		                 list(notifications.MODULE_ROLES))
+		                 [m for m in notifications.MODULE_ROLES if m not in OPT_IN_MODULES])
 
 	def test_a_module_the_property_doesnt_run_stays_quiet(self):
 		make_property(PROP_A, enabled_modules="front-desk,admin")

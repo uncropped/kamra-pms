@@ -20,6 +20,7 @@ type PnL = {
   supplier_bills: Line[]
   petty_cash: Line[]
   paid_outs: { amount: number; count: number }
+  lodging_levy?: number
   expense_total: number
   net: number
   tax_collected: number
@@ -35,12 +36,14 @@ type BS = {
   tax_month_from: string
   tax_collected_month: number
   tax_on_bills_month: number
+  levies_due_month?: { municipal: number; cantonal: number }
 }
 
 const LABEL: Record<string, string> = {
   rooms: "Rooms",
   fnb: "Food and beverage",
   banquets: "Banquets",
+  spa: "Spa and recreation",
   other: "Other income",
   allowances: "Allowances",
   cash_in_tills: "Cash in open tills",
@@ -149,6 +152,15 @@ function ProfitAndLoss() {
               {data.petty_cash.map((r) => <Row key={`p-${r.category}`} label={translate(r.category ?? "")} amount={r.amount} indent />)}
               {!data.petty_cash.length ? <p className="py-1.5 pl-4 text-zinc-400">{translate("None in this period.")}</p> : null}
               {data.paid_outs.amount ? <Row label={translate("Paid outs")} amount={data.paid_outs.amount} /> : null}
+              {data.lodging_levy ? (
+                <>
+                  <Row label={translate("Lodging levy paid out of the room price")} amount={data.lodging_levy} />
+                  <p className="text-xs text-zinc-500">
+                    {translate("Counted from the guest nights. Don't also enter the authority's bill as a supplier bill.")}{" "}
+                    <Link to="/guest-levies" className="text-brand-700 underline">{translate("Guest levies")}</Link>
+                  </p>
+                </>
+              ) : null}
               <Row label={translate("Total expenses")} amount={data.expense_total} strong />
             </CardContent>
           </Card>
@@ -210,6 +222,12 @@ function BalanceSheet() {
               <Row label={translate("Owed to the hotel, less owed by it")} amount={data.net} strong />
               <Row label={translate("{v0} collected since {v1}", { v0: taxLabel(), v1: data.tax_month_from })} amount={data.tax_collected_month} muted />
               <Row label={translate("{v0} paid on supplier bills since {v1}", { v0: taxLabel(), v1: data.tax_month_from })} amount={data.tax_on_bills_month} muted />
+              {data.levies_due_month && data.levies_due_month.municipal + data.levies_due_month.cantonal > 0 ? (
+                <>
+                  <Row label={translate("Guest levies due to the municipality since {v1}", { v1: data.tax_month_from })} amount={data.levies_due_month.municipal} muted />
+                  <Row label={translate("Lodging levy due to the canton since {v1}", { v1: data.tax_month_from })} amount={data.levies_due_month.cantonal} muted />
+                </>
+              ) : null}
             </CardContent>
           </Card>
         </div>

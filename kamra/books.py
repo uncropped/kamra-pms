@@ -15,8 +15,15 @@ Revenue is counted once, the way the night audit report does it:
   and go-live opening balances, which are not revenue
 - restaurant bills (POS Order) from the bill itself, paid at the outlet
   or charged to a room
+- spa and recreation: spa charges on folios, and visits and memberships paid
+  at the recreation desk, which are on no folio (kamra.recreation.desk_sales)
 - banquets from the function (Venue Booking) on its event date
 All figures are before tax.
+
+A lodging levy the hotel owes and pays out of its room price (Bern's
+Beherbergungsabgabe) is in room revenue, so the P&L takes it off again as a
+cost of the nights it belongs to. A levy charged to the guest as its own line
+is neither revenue nor cost.
 """
 
 from __future__ import annotations
@@ -210,11 +217,12 @@ def _revenue(property: str, start, end) -> dict:
 		  AND fc.charge_type NOT IN %(skip)s AND {NOT_FOLIO}
 		GROUP BY fc.charge_type
 		""", {"p": property, "s": start, "e": end, "skip": FOLIO_SKIP}, as_dict=True)
-	rev = {"rooms": 0.0, "fnb": 0.0, "banquets": 0.0, "other": 0.0, "allowances": 0.0}
+	rev = {"rooms": 0.0, "fnb": 0.0, "banquets": 0.0, "spa": 0.0, "other": 0.0, "allowances": 0.0}
 	for r in rows:
 		group = (CHARGE_TYPE_TO_CODE.get(r.charge_type) or ("", "", "Other"))[2]
 		key = ("rooms" if group == "Rooms" or r.charge_type == "Discount" else
 		       "fnb" if group == "F&B" else
+		       "spa" if r.charge_type == "Spa" else
 		       "allowances" if r.charge_type == "Allowance" else "other")
 		rev[key] += flt(r.amount)
 	rev["fnb"] += flt(frappe.db.sql(
@@ -226,6 +234,8 @@ def _revenue(property: str, start, end) -> dict:
 	from kamra import pos_refunds
 	rev["fnb"] -= sum(pos_refunds.before_tax(r) for r in
 	                  pos_refunds.refunds_between(start, end, property=property))
+	from kamra.recreation import desk_sales
+	rev["spa"] += sum(s["net"] for s in desk_sales(property, start, end))
 	# a confirmed function counts once it has been held
 	rev["banquets"] += flt(frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- values are parameterized; the interpolated text is a module constant
 		f"""SELECT COALESCE(SUM(taxable_amount), 0) FROM `tabVenue Booking`
@@ -246,8 +256,9 @@ def _revenue(property: str, start, end) -> dict:
 
 
 def tax_collected(property: str, start, end) -> float:
-	"""Tax on guest bills (folio charges) plus banquets billed outside a
-	folio. Tax on restaurant bills paid at the outlet is not split out."""
+	"""Tax on guest bills (folio charges), plus what is on no folio: banquets
+	billed apart, visits and memberships paid at the recreation desk, and
+	restaurant bills paid at the outlet, less refunds."""
 	from kamra.ledger import calc_digits
 	digits = calc_digits(property)
 	folio = frappe.db.sql(
@@ -261,7 +272,10 @@ def tax_collected(property: str, start, end) -> float:
 		   WHERE property = %(p)s AND event_date BETWEEN %(s)s AND %(e)s
 		     AND {BANQUET_HELD} AND IFNULL(posted_to_folio, 0) = 0""",
 		{"p": property, "s": start, "e": end, "t": nowdate()})[0][0]
-	return _r(flt(folio) + flt(banquet), digits)
+	from kamra import outlet_sales
+	from kamra.recreation import desk_sales
+	return _r(flt(folio) + flt(banquet) + outlet_sales.tax(property, start, end)
+	          + sum(s["tax"] for s in desk_sales(property, start, end)), digits)
 
 
 def _bills_in(property: str, start, end):
@@ -288,9 +302,10 @@ def _dates(from_date, to_date):
 @require_perm("City Ledger Entry", "view_financials")
 def profit_and_loss(property: str, from_date: str, to_date: str):
 	"""A management P&L for the period, before tax: revenue by department
-	(rooms, food and beverage, banquets, other, less allowances) and
+	(rooms, food and beverage, banquets, spa, other, less allowances) and
 	expenses (approved supplier bills by category on their bill date, petty
-	cash by category, cash paid out from the tills). Credit notes on
+	cash by category, cash paid out from the tills, the lodging levy paid
+	out of the room price). Credit notes on
 	closed bills count under allowances. Not statutory accounts: payroll, depreciation and anything
 	paid outside Kamra are not in it."""
 	from kamra.ledger import calc_digits
@@ -312,10 +327,12 @@ def profit_and_loss(property: str, from_date: str, to_date: str):
 		     AND business_date BETWEEN %(s)s AND %(e)s""",
 		{"p": property, "s": start, "e": end})[0]
 	revenue = [{"key": k, "amount": rev[k]}
-	           for k in ("rooms", "fnb", "banquets", "other", "allowances")]
+	           for k in ("rooms", "fnb", "banquets", "spa", "other", "allowances")]
 	revenue_total = _r(sum(rev.values()), digits)
+	from kamra.guest_levies import levies_due
+	levy_cost = levies_due(property, start, end)["cantonal_in_price"]
 	expense_total = _r(sum(flt(b.amount) for b in bills) + sum(flt(p.amount) for p in petty)
-	                   + flt(paid_out[0]), digits)
+	                   + flt(paid_out[0]) + levy_cost, digits)
 	return {
 		"from_date": str(start), "to_date": str(end),
 		"revenue": revenue, "revenue_total": revenue_total,
@@ -324,6 +341,7 @@ def profit_and_loss(property: str, from_date: str, to_date: str):
 		"petty_cash": [{"category": p.category, "amount": _r(p.amount, digits),
 		                "count": int(p.vouchers)} for p in petty],
 		"paid_outs": {"amount": _r(paid_out[0], digits), "count": int(paid_out[1])},
+		"lodging_levy": levy_cost,
 		"expense_total": expense_total,
 		"net": _r(revenue_total - expense_total, digits),
 		"tax_collected": tax_collected(property, start, end),
@@ -366,8 +384,8 @@ def balance_sheet(property: str, as_of: str | None = None):
 	"""What is owed to the hotel and what it owes, as of a date (default
 	today): guest ledger and city ledger against advance deposits and
 	supplier bills, plus cash in open tills when the date is today. Tax
-	collected this month is shown for reference, not in the totals: Kamra
-	does not record tax paid to the government. Not a full balance sheet:
+	collected and guest levies due this month are shown for reference, not in
+	the totals: Kamra does not record what was paid to the authorities. Not a full balance sheet:
 	the bank, fixed assets, loans and equity are not in Kamra."""
 	from kamra.ledger import calc_digits
 	digits = calc_digits(property)
@@ -389,6 +407,8 @@ def balance_sheet(property: str, as_of: str | None = None):
 		{"key": "payables", "amount": payables_at(property, d)},
 	]
 	month = get_first_day(d)
+	from kamra.guest_levies import levies_due
+	levies = levies_due(property, month, d)
 	assets_total = _r(sum(flt(a["amount"]) for a in assets), digits)
 	liabilities_total = _r(sum(flt(x["amount"]) for x in liabilities), digits)
 	return {
@@ -398,5 +418,6 @@ def balance_sheet(property: str, as_of: str | None = None):
 		"net": _r(assets_total - liabilities_total, digits),
 		"tax_month_from": str(month),
 		"tax_collected_month": tax_collected(property, month, d),
+		"levies_due_month": {"municipal": levies["municipal"], "cantonal": levies["cantonal"]},
 		"tax_on_bills_month": _r(sum(flt(b.tax) for b in _bills_in(property, month, d)), digits),
 	}

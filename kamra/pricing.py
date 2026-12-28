@@ -888,11 +888,13 @@ def extra_reading(property: str, carries_levy: bool | None = None) -> dict:
 
 def listed_reading(property: str) -> dict:
 	"""How a price typed on a bill or taken from a price list (laundry, an
-	add-on) is read. Tax goes on top of it: "Levy applies to room only" adds
+	add-on) is read. Tax goes on top of it, unless the country's price lists
+	include it (localization.list_prices_include_tax): "Levy applies to room only" adds
 	or leaves out the levy and never changes what such a price means for tax.
 	"Displayed rates include the levy" still says whether the levy already
 	sits inside it."""
-	return {**extra_reading(property), "tax_included": False}
+	from kamra.localization import list_prices_include_tax
+	return {**extra_reading(property), "tax_included": list_prices_include_tax(property)}
 
 
 def extra_net(property: str, price, gst, reading: dict | None = None) -> Decimal:
@@ -913,9 +915,10 @@ def extra_net(property: str, price, gst, reading: dict | None = None) -> Decimal
 
 
 def extra_total(property: str, price, gst, reading: dict) -> Decimal:
-	"""What the guest pays for an extra priced `price` that carries the levy."""
+	"""What the guest pays for an extra priced `price`, with its levy if it carries one."""
 	net = extra_net(property, price, gst, reading)
-	pct = levy_extras_percent(frappe.get_cached_doc("Property", property))
+	pct = levy_extras_percent(frappe.get_cached_doc("Property", property)) \
+		if reading["levy_on_extras"] else Decimal(0)
 	tax = Decimal(1) + _dec(gst) / Decimal(100)
 	levy = net * pct / Decimal(100)
 	return net * tax + levy * (tax if levy_is_taxed(property) else Decimal(1))
@@ -930,11 +933,12 @@ def levy_for_screen(property: str) -> str | None:
 
 
 def offered_extras(property: str, experiences: list) -> list:
-	"""Add-ons for a booking screen. Where extras carry the levy, each also says
+	"""Add-ons for a booking screen. Where extras carry the levy, or the price
+	list includes the tax, each also says
 	what the guest pays for one (`levy_gross`), and what a stay exempt from the
 	levy pays (`exempt_gross`)."""
 	reading = listed_reading(property)
-	if reading["levy_on_extras"]:
+	if reading["levy_on_extras"] or reading["tax_included"]:
 		for extra in experiences:
 			extra["levy_gross"] = float(extra_total(
 				property, extra.get("price") or 0, extra.get("gst_rate") or 0, reading))
@@ -971,8 +975,8 @@ def meal_night_net(property: str, plan, adults, children,
 	prices), read like any extra (`extra_net`)."""
 	price = (int(adults or 0) * _dec(plan.get("price_per_adult"))
 	         + int(children or 0) * _dec(plan.get("price_per_child")))
-	from kamra.folio import _fnb_gst
-	return extra_net(property, price, _fnb_gst(property), reading)
+	from kamra.folio import _meal_gst
+	return extra_net(property, price, _meal_gst(property, plan.get("code")), reading)
 
 
 def levy_digits(property: str) -> int:
@@ -1063,7 +1067,8 @@ def room_displayed_rate(property: str, net, gst, *,
 
 def stay_season_rules(property: str, check_in, check_out,
                       room_type: str | None = None,
-                      skip_package_minimum: bool = False) -> dict:
+                      skip_package_minimum: bool = False,
+                      rate_plan: str | None = None) -> dict:
 	"""The strictest season rules a stay runs into.
 
 	Peak dates carry more than a price: New Year wants a two-night minimum,
@@ -1074,8 +1079,12 @@ def stay_season_rules(property: str, check_in, check_out,
 	skip_package_minimum: a manager-overridden booking drops only the
 	holiday package's minimum stay; its payment terms still apply.
 
+	rate_plan: a non-refundable plan makes the stay non-refundable on any date
+	and wants all of it paid in advance.
+
 	Returns the longest minimum stay any covered night asks for, whether any
-	of them is non-refundable or wants full payment on booking, whether one
+	of them is non-refundable or wants full payment on booking, the earliest
+	free-cancellation deadline and the dearest fee after it, whether one
 	switches the small-group rate off, and the holiday the stay touches.
 	"""
 	nights = max(1, int(date_diff(check_out, check_in) or 0))
@@ -1087,11 +1096,13 @@ def stay_season_rules(property: str, check_in, check_out,
 		         "room_type": ("in", [room_type, "", None])},
 		fields=["season_name", "start_date", "end_date", "days_of_week",
 		        "minimum_nights", "non_refundable", "full_payment",
-		        "no_small_group", "is_holiday", "advance_percent"])
+		        "no_small_group", "is_holiday", "advance_percent",
+		        "free_cancel_days", "late_cancel_fee"])
 	min_nights, non_refundable, named = 0, False, None
 	advance_pct, advance_season = 0.0, None
 	full_payment = no_small_group = False
 	holiday = None
+	cancel_days, cancel_fee, cancel_season = 0, "", None
 	for i in range(nights):
 		date = add_days(check_in, i)
 		day_abbr = getdate(date).strftime("%a").lower()
@@ -1104,6 +1115,11 @@ def stay_season_rules(property: str, check_in, check_out,
 				min_nights, named = int(s.minimum_nights), s.season_name
 			if s.non_refundable:
 				non_refundable = True
+			if int(s.free_cancel_days or 0) > 0:
+				if int(s.free_cancel_days) > cancel_days:
+					cancel_days, cancel_season = int(s.free_cancel_days), s.season_name
+				if s.late_cancel_fee and cancel_fee != "Full Stay":
+					cancel_fee = s.late_cancel_fee
 			full_payment = full_payment or bool(s.full_payment)
 			if float(s.advance_percent or 0) > advance_pct:
 				advance_pct = float(s.advance_percent)
@@ -1124,11 +1140,20 @@ def stay_season_rules(property: str, check_in, check_out,
 			advance_season = pkg.package_name
 		holiday = pkg.package_name
 
+	plan = frappe.db.get_value("Rate Plan", {"name": rate_plan, "non_refundable": 1},
+	                           "rate_plan_name") if rate_plan else None
+	if plan:
+		non_refundable = full_payment = True
+		advance_pct, advance_season = 100.0, plan
+
 	return {"minimum_nights": min_nights, "non_refundable": non_refundable,
+	        "non_refundable_plan": plan,
 	        "season": named, "nights": nights, "full_payment": full_payment,
 	        "no_small_group": no_small_group, "is_holiday": bool(holiday),
 	        "holiday": holiday, "advance_percent": advance_pct,
 	        "advance_season": advance_season,
+	        "free_cancel_days": cancel_days, "late_cancel_fee": cancel_fee,
+	        "cancel_season": cancel_season,
 	        "package": pkg.package_name if pkg else None}
 
 
@@ -1534,6 +1559,7 @@ def quote(
 	extras_carry_levy: bool | None = None,
 	levy_exempt: bool = False,
 	levy_free_children: int = 0,
+	levy_guests: dict | None = None,
 	voucher_cap: float = 0,
 	booked_on=None,
 	booking_window: bool = True,
@@ -1546,7 +1572,10 @@ def quote(
 	`booked_on` is the day the booking is made, for early-bird and last-minute
 	discounts (today when None: a booking priced again keeps its own day).
 	booking_window=False leaves them out (the channel push: a rate sent to an
-	OTA has no booking day)."""
+	OTA has no booking day).
+
+	`levy_guests` (guest_levies.party) is who is staying, for a levy charged by
+	guest age; without it every child counts as one of unknown age."""
 	from kamra.ledger import calc_digits
 	digits = calc_digits(property)
 	# a stay for a company is priced on the plan the company negotiated,
@@ -1575,7 +1604,7 @@ def quote(
 	# holiday dates can charge a small party the house rate, as a weekend does
 	stay_rules = stay_season_rules(
 		property, check_in_date, check_out_date, room_type,
-		skip_package_minimum=bool(override_package),
+		skip_package_minimum=bool(override_package), rate_plan=rate_plan,
 	)
 	if stay_rules["no_small_group"]:
 		small_ok = False
@@ -1840,16 +1869,14 @@ def quote(
 			los_saved *= room_total / old_room_total
 			window_saved *= room_total / old_room_total
 
-	from kamra.folio import _fnb_gst
-	FNB_GST = _fnb_gst(property)
-
 	billable_nights = max(nights, 1)
-	meal_total = Decimal(0)
+	meal_total = meal_tax = Decimal(0)
 	if meal_plan:
+		from kamra.folio import _meal_gst
 		mp = frappe.get_doc("Meal Plan", meal_plan)
 		meal_total = billable_nights * meal_night_net(property, mp, adults, children,
 		                                              reading)
-	meal_tax = meal_total * _dec(FNB_GST) / Decimal(100)
+		meal_tax = meal_total * _dec(_meal_gst(property, mp.code)) / Decimal(100)
 
 	subtotal = room_total + meal_total
 
@@ -1900,14 +1927,16 @@ def quote(
 		total_base += over_cap
 
 	# Pets: their own line, taxed at the stay's room GST like the cleaning
-	# fee. A voucher discounts the stay, not the pet charge.
+	# fee unless the country pack says otherwise. A voucher discounts the stay, not the pet charge.
 	pets = max(0, cint(pets))
 	pet_fee = pet_charge_amount(prop, pets, billable_nights)
 	pet_tax = Decimal(0)
 	if pet_fee > 0:
+		from kamra.localization import pack_for, pet_tax_rate
 		avg_gst = (room_tax / room_total * Decimal(100)) if room_total else Decimal(0)
-		pet_fee = extra_net(property, pet_fee, avg_gst, reading)
-		pet_tax = pet_fee * avg_gst / Decimal(100)
+		pet_gst = _dec(pet_tax_rate(pack_for(property), property, avg_gst))
+		pet_fee = extra_net(property, pet_fee, pet_gst, reading)
+		pet_tax = pet_fee * pet_gst / Decimal(100)
 		tax += pet_tax
 		total_base += pet_fee
 
@@ -1917,14 +1946,26 @@ def quote(
 	# discount does not touch
 	levy_pct = _dec(prop.get("room_levy_percent") or 0) if levy_is_percent(prop) else Decimal(0)
 	levy = levy_tax = Decimal(0)
-	if levy_pct > 0 and room_total and not levy_exempt:
+	from kamra import guest_levies
+	aged_levy = None
+	if guest_levies.by_age(prop):
+		# owed for each guest and night, whatever the room costs; each line
+		# has its own tax. A day-use stay has no night.
+		aged_levy = [line for lines in guest_levies.stay_lines(
+			prop, levy_guests or guest_levies.party(adults, children),
+			check_in_date, nights, levy_exempt).values() for line in lines]
+		base, own_tax = guest_levies.money(aged_levy)
+		levy, levy_tax = _dec(base), _dec(own_tax)
+		tax += levy_tax
+		total_base += levy
+	elif levy_pct > 0 and room_total and not levy_exempt:
 		room_net = room_total * (taxable / subtotal) if subtotal else room_total
 		levy = room_net * levy_pct / Decimal(100)
 	elif room_total:
 		levy = fixed_levy_night(
 			prop, adults, children, levy_exempt, room_type, levy_free_children
 		) * fixed_levy_nights(prop, billable_nights)
-	if levy:
+	if levy and aged_levy is None:
 		if cint(prop.get("room_levy_taxable") if prop.get("room_levy_taxable") is not None else 1):
 			avg_gst = room_tax / room_total * Decimal(100)
 			levy_tax = levy * avg_gst / Decimal(100)
@@ -1948,7 +1989,11 @@ def quote(
 	from kamra.ledger import rounding_for
 	rounding = rounding_for(property, total_base + tax)
 	total = total_base + tax + rounding
-	effective_pct = float(tax / total_base * 100) if total_base else 0
+	# a levy by guest age carries its own rate, often none: it isn't in the
+	# room's percentage
+	levied = levy if aged_levy is not None else Decimal(0)
+	pct_base = total_base - levied
+	effective_pct = float((tax - (levy_tax if levied else 0)) / pct_base * 100) if pct_base else 0
 
 	deposit_required = float(prop.get("security_deposit_amount") or 0)
 
@@ -2010,7 +2055,14 @@ def quote(
 			"nights_applied": billable_nights
 				if prop.get("pet_charge_basis") == "Per night" else 0,
 		})
-	if levy:
+	for label in dict.fromkeys(line["label"] for line in aged_levy or []):
+		mine = [line for line in aged_levy if line["label"] == label]
+		base, own_tax = guest_levies.money(mine)
+		line_items.append({
+			"component": "room_levy", "description": label,
+			"amount": base, "tax_amount": own_tax, "nights_applied": nights,
+		})
+	if levy and aged_levy is None:
 		line_items.append({
 			"component": "room_levy",
 			"description": prop.get("room_levy_label") or "Room levy",
@@ -2116,8 +2168,9 @@ def quote(
 		# the date rules this stay runs into, so a booking page or an agent
 		# can say why a stay needs two nights or full payment
 		"stay_rules": {k: stay_rules[k] for k in (
-			"minimum_nights", "season", "non_refundable", "full_payment",
-			"is_holiday", "holiday", "advance_percent", "advance_season")},
+			"minimum_nights", "season", "non_refundable", "non_refundable_plan", "full_payment",
+			"is_holiday", "holiday", "advance_percent", "advance_season",
+			"free_cancel_days", "late_cancel_fee", "cancel_season")},
 		"is_holiday": stay_rules["is_holiday"],
 		"quoted_at": str(now_datetime()),
 		# the desk books inside a cut-off or past the max advance with this warning

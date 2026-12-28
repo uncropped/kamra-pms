@@ -10,9 +10,9 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, nowdate
 
-from kamra import audit_report, books, custom_reports, night_audit, pos, reports
+from kamra import accounting, audit_report, books, custom_reports, night_audit, outlet_sales, pos, reports
 from kamra.tests.audit_fixtures import PROP_A, TODAY
-from kamra.tests.test_pos_refunds import SUPERVISOR, Refunding
+from kamra.tests.test_pos_refunds import SUPERVISOR, RefundCase, Refunding
 
 PHONE = "+62 812 0000 111"
 
@@ -164,3 +164,68 @@ class TestBackOffice(AfterOneRefund):
 		                  side_effect=lambda kind, words, rows, bd: seen.append(rows) or []):
 			night_audit._void_and_allowance_spikes(PROP_A, str(nowdate()))
 		self.assertIn(self.order, [r[3] for r in seen[0]])
+
+
+class TestPaidAtTheTillInTheBooks(RefundCase):
+	"""A bill paid at the outlet is on no folio: the tax report and the
+	accounting export read it from the bill."""
+
+	def setUp(self):
+		super().setUp()
+		self.day = str(nowdate())
+
+	def books(self):
+		out = accounting.export_invoices(PROP_A, self.day, self.day)
+		return books.tax_collected(PROP_A, self.day, self.day), out["totals"], {
+			r["invoice_number"]: r for r in out["rows"]}
+
+	def test_a_paid_bill_is_exported_with_its_tax_once(self):
+		tax, totals, _rows = self.books()
+		order = self.paid_bill()
+		self.bill()  # open: nothing sold yet
+		free = self.paid_bill()
+		frappe.db.set_value("POS Order", free, {"nc": 1})
+		on_a_room = self.paid_bill()  # its folio has it
+		frappe.db.set_value("POS Order", on_a_room, "posted_to_folio", 1)
+		after, now, rows = self.books()
+		self.assertAlmostEqual(after - tax, 6600, 2)
+		self.assertEqual(now["restaurant_receipts"] - totals["restaurant_receipts"], 1)
+		self.assertEqual(now["invoices"], totals["invoices"])
+		row = rows[order]
+		self.assertEqual((row["taxable"], row["total_tax"], row["grand_total"]), (66000, 6600, 72600))
+		self.assertEqual([(ln["rate"], ln["taxable"], ln["total"]) for ln in row["lines"]], [(10, 66000, 72600)])
+		self.assertFalse({free, on_a_room} & set(rows))
+
+	def test_a_menu_with_tax_inside_keeps_the_rate_it_was_sold_at(self):
+		frappe.db.set_value("POS Outlet", self.outlet, {
+			"gst_rate": 8.1, "prices_include_tax": 1, "levy_percent": 0})
+		order = self.paid_bill()
+		frappe.db.set_value("POS Outlet", self.outlet, "gst_rate", 9)  # raised afterwards
+		row = self.books()[2][order]
+		self.assertAlmostEqual(row["grand_total"], 60000, 2)
+		self.assertAlmostEqual(row["total_tax"], 60000 - 60000 / 1.081, 1)
+		self.assertEqual(row["lines"][0]["rate"], 8.1)
+
+	def test_a_service_charge_without_tax_is_a_line_of_its_own(self):
+		frappe.db.set_value("POS Outlet", self.outlet, "levy_taxable", 0)
+		order = self.paid_bill()
+		row = self.books()[2][order]
+		self.assertEqual([(ln["rate"], ln["taxable"], ln["total_tax"]) for ln in row["lines"]],
+		                 [(10, 60000, 6000), (0, 6000, 0)])
+		self.assertEqual((row["taxable"], row["grand_total"]), (66000, 72000))
+
+
+class TestARefundInTheBooks(AfterOneRefund):
+	def test_a_refund_is_a_negative_row_on_its_own_day(self):
+		day = str(nowdate())
+		refund = frappe.db.get_value("POS Refund", {"pos_order": self.order}, "name")
+		rows = {r["ref"]: r for r in outlet_sales.paid_bills(PROP_A, day, day)}
+		self.assertEqual((rows[refund]["net"], rows[refund]["tax"], rows[refund]["rate"]), (-27500, -2750, 10))
+		self.assertEqual((rows[self.order]["net"], rows[self.order]["tax"]), (66000, 6600))
+		out = accounting.export_invoices(PROP_A, day, day)
+		self.assertEqual(next(r for r in out["rows"] if r["invoice_number"] == refund)["grand_total"], -30250)
+		later = str(add_days(day, 1))
+		frappe.db.set_value("POS Refund", refund, "creation", f"{later} 10:00:00", update_modified=False)
+		self.assertNotIn(refund, [r["ref"] for r in outlet_sales.paid_bills(PROP_A, day, day)])
+		self.assertEqual([r["ref"] for r in outlet_sales.paid_bills(PROP_A, later, later)], [refund])
+		self.assertEqual(outlet_sales.tax(PROP_A, later, later), -2750)

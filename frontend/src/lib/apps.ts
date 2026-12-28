@@ -428,7 +428,7 @@ export const APPS: AppDef[] = [
     extraPrefixes: [
       "/billing/", "/cashier/", "/ledgers", "/receivables", "/folio-history",
       "/end-of-day", "/night-audit", "/reason-codes", "/transaction-codes",
-      "/voids-allowances", "/balance-sheet", "/allowances",
+      "/voids-allowances", "/guest-levies", "/balance-sheet", "/allowances",
     ],
   },
   {

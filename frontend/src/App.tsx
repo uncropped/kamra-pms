@@ -74,6 +74,7 @@ const Inventory = lazy(() => import("./screens/Inventory"))
 const AccountingExport = lazy(() => import("./screens/AccountingExport"))
 const Payables = lazy(() => import("./screens/Payables"))
 const CashForecast = lazy(() => import("./screens/CashForecast"))
+const GuestLevies = lazy(() => import("./screens/GuestLevies"))
 const ManagementBooks = lazy(() => import("./screens/ManagementBooks"))
 const VoidAllowanceReport = lazy(() => import("./screens/VoidAllowanceReport"))
 const AllowanceApprovals = lazy(() => import("./screens/AllowanceApprovals"))
@@ -414,6 +415,7 @@ export default function App() {
           <Route path="accounting-export" element={<AccountingExport />} />
           <Route path="payables" element={<Payables />} />
           <Route path="cash-forecast" element={<CashForecast />} />
+          <Route path="guest-levies" element={<GuestLevies />} />
           <Route path="profit-and-loss" element={<ManagementBooks view="pnl" />} />
           <Route path="balance-sheet" element={<ManagementBooks view="balance" />} />
           <Route

@@ -5,7 +5,7 @@ import { call, getCurrentProperty } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
 import { Card, CardContent, CardHeader } from "../components/ui/card"
-import { cur, moneyLocale, calcDigits } from "../lib/money"
+import { cur, fmtMoney, moneyLocale, calcDigits } from "../lib/money"
 import { t as translate, useUILanguage } from "../lib/i18n"
 import { downloadCsv } from "../lib/csv"
 
@@ -18,7 +18,7 @@ interface ExportData {
   tax_label: string
   tax_id_label: string
   currency: string
-  totals: { invoices: number; taxable: number; total_tax: number; grand_total: number }
+  totals: { invoices: number; receipts?: number; restaurant_receipts?: number; taxable: number; total_tax: number; grand_total: number }
 }
 
 /** A column in a tool's import file: label shown, and how to pull the value. */
@@ -119,6 +119,20 @@ function columnsFor(format: string, d: ExportData): Col[] {
   ]
 }
 
+/** The closed invoices' net and tax by rate, for the tax return. */
+function byRate(d: ExportData): { rate: number; taxable: number; tax: number; total: number }[] {
+  const sums = new Map<number, { taxable: number; tax: number; total: number }>()
+  for (const l of d.rows.flatMap((r) => (r.lines as Line[] | undefined) ?? [])) {
+    const rate = Number(l.rate ?? 0)
+    const s = sums.get(rate) ?? { taxable: 0, tax: 0, total: 0 }
+    s.taxable += Number(l.taxable ?? 0)
+    s.tax += Number(l.total_tax ?? 0)
+    s.total += Number(l.total ?? 0)
+    sums.set(rate, s)
+  }
+  return [...sums].sort((a, b) => b[0] - a[0]).map(([rate, s]) => ({ rate, ...s }))
+}
+
 const FORMATS = [
   { key: "generic", label: "Generic CSV" },
   { key: "tally", label: "Tally" },
@@ -166,7 +180,7 @@ export default function AccountingExport() {
       <header className="flex items-center gap-2">
         <FileSpreadsheet className="size-5 text-brand-600" aria-hidden />
         <h1 className="text-xl font-semibold tracking-tight">{translate("Accounting Export")}</h1>
-        <p className="ml-2 text-sm text-zinc-500">{translate("Closed invoices, ready to import into your books.")}</p>
+        <p className="ml-2 text-sm text-zinc-500">{translate("Closed invoices, spa receipts and restaurant bills, ready to import into your books.")}</p>
       </header>
 
       <Card>
@@ -212,11 +226,35 @@ export default function AccountingExport() {
           {data && (
             <>
               <p className="mb-3 text-sm text-zinc-500">
-                {data.totals.invoices}{translate(" invoice")}{data.totals.invoices === 1 ? "" : translate("s")}{translate(" · taxable ")}{cur()}
+                {data.totals.invoices}{translate(" invoice")}{data.totals.invoices === 1 ? "" : translate("s")}{data.totals.receipts ? ` · ${translate("{n} spa receipts", { n: data.totals.receipts })}` : ""}{data.totals.restaurant_receipts ? ` · ${translate("{n} restaurant bills", { n: data.totals.restaurant_receipts })}` : ""}{translate(" · taxable ")}{cur()}
                 {data.totals.taxable.toLocaleString(moneyLocale())} · {data.tax_label} {cur()}
                 {data.totals.total_tax.toLocaleString(moneyLocale())}{translate(" · total ")}{cur()}
                 {data.totals.grand_total.toLocaleString(moneyLocale())}
               </p>
+              {data.rows.length > 0 && (
+                <div className="mb-4 overflow-x-auto">
+                  <table className="text-sm tabular-nums">
+                    <thead>
+                      <tr className="text-xs font-medium text-zinc-500">
+                        <th className="py-1 pr-6 text-start">{translate("{v0} by rate", { v0: data.tax_label })}</th>
+                        <th className="py-1 pr-6 text-end">{translate("Before tax")}</th>
+                        <th className="py-1 pr-6 text-end">{data.tax_label}</th>
+                        <th className="py-1 text-end">{translate("Total")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {byRate(data).map((r) => (
+                        <tr key={r.rate} className="border-t border-zinc-100">
+                          <td className="py-1 pr-6">{r.rate}%</td>
+                          <td className="py-1 pr-6 text-end">{fmtMoney(r.taxable)}</td>
+                          <td className="py-1 pr-6 text-end">{fmtMoney(r.tax)}</td>
+                          <td className="py-1 text-end">{fmtMoney(r.total)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               {data.rows.length === 0 ? (
                 <p className="py-6 text-center text-sm text-zinc-400">{translate("No closed invoices in this window.")}</p>
               ) : (
