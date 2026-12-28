@@ -651,13 +651,14 @@ def company_payer_of(folio) -> str | None:
 	"""The company that pays this folio on credit, or None when the guest
 	pays it. Only a Company folio (the stay's company) or a group master
 	(the group's company) is the company's bill; Guest and Extra folios -
-	liquor, extras - are always the guest's."""
+	liquor, extras - and a tour's city tax bill are always the guest's."""
+	from kamra.group_tax import is_tax_bill
 	kind = folio.get("folio_type") or "Guest"
 	company = None
 	if kind == "Company" and folio.get("reservation"):
 		company = frappe.db.get_value(
 			"Reservation", folio.get("reservation"), "company")
-	elif kind == "Group" and folio.get("group_booking"):
+	elif kind == "Group" and folio.get("group_booking") and not is_tax_bill(folio):
 		company = frappe.db.get_value(
 			"Group Booking", folio.get("group_booking"), "company")
 	if company and frappe.db.get_value(

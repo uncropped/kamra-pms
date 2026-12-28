@@ -71,13 +71,14 @@ def settlement_position(reservation: str, for_update: bool = False) -> dict:
 	for f in frappe.get_all(
 			"Folio", filters={"reservation": reservation},
 			fields=["name", "property", "balance", "folio_type", "group_booking",
-			        "reservation", "status", "invoice_number",
+			        "reservation", "status", "invoice_number", "city_tax_bill",
 			        "grand_total", "payments_total"],
 			order_by="creation asc"):
-		if f.folio_type == "Group" and f.group_booking and frappe.db.get_value(
-				"Group Booking", f.group_booking, "master_reservation"):
-			# a main room's group bill stays open past its own departure and
-			# is settled with the group (settle_group_bill), not this stay
+		if f.folio_type == "Group" and f.group_booking and (
+				f.city_tax_bill or frappe.db.get_value(
+					"Group Booking", f.group_booking, "master_reservation")):
+			# a main room's group bill, and a tour's city tax, stay open past
+			# its own departure: settled with the group, not with this stay
 			continue
 		# half up, as the city ledger transfer bills it (round() takes 11.5115 down)
 		balance = round_to(payable_balance(f.property, f.balance), digits)
@@ -154,9 +155,10 @@ def group_bill_position(reservation: str, for_update: bool = False) -> dict | No
 	for f in frappe.get_all(
 			"Folio", filters={"group_booking": res.group_booking, "folio_type": "Group"},
 			fields=["name", "property", "balance", "folio_type", "group_booking",
-			        "reservation", "status", "invoice_number"],
+			        "reservation", "status", "invoice_number", "city_tax_bill"],
 			order_by="creation asc"):
-		if f.reservation == reservation and not group.master_reservation:
+		if f.reservation == reservation and not group.master_reservation \
+				and not f.city_tax_bill:
 			continue  # this stay's own folio: settlement_position has it
 		if for_update:
 			f.update(frappe.db.get_value(

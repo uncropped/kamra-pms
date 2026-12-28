@@ -415,14 +415,16 @@ def _post_addons(reservation, folio_name: str):
 	save_folio(doc)
 
 
-def open_group_folio(group_booking: str) -> str:
+def open_group_folio(group_booking: str, city_tax: bool = False) -> str:
 	"""Open (or return) the group's master folio - one consolidated bill
 	for everything the company (or the main room) pays across all rooms of
 	the group. It is anchored to the group's main room when one is set,
-	else its first reservation, so invoicing and printing work unchanged."""
+	else its first reservation, so invoicing and printing work unchanged.
+	`city_tax`: the group's other bill, the city tax the tour pays at the
+	hotel (kamra.group_tax), made out to the group."""
 	existing = frappe.db.get_value(
 		"Folio", {"group_booking": group_booking, "folio_type": "Group",
-		          "status": "Open"})
+		          "city_tax_bill": int(city_tax), "status": "Open"})
 	if existing:
 		return existing
 	filters = {"group_booking": group_booking,
@@ -451,6 +453,10 @@ def open_group_folio(group_booking: str) -> str:
 		"guest": lead.guest,
 		"folio_type": "Group",
 		"group_booking": group_booking,
+		"city_tax_bill": int(city_tax),
+		"bill_to_name": (frappe.db.get_value(
+			"Group Booking", group_booking, "group_name") or group_booking)[:140]
+		if city_tax else None,
 		"status": "Open",
 		"opened_on": now_datetime(),
 	})
@@ -502,7 +508,12 @@ def _company_pays(company: str, charge_type: str,
 	when it has any; the room's levy and rate corrections follow the "Room"
 	rule (an extra's levy goes with its extra and is never asked about here:
 	it carries a levy_link). A credit company with none falls back to the
-	property's default; a company without credit pays nothing by default."""
+	property's default; a company without credit pays nothing by default.
+	The room's levy is never the bill of a company whose guests pay it at the
+	hotel (kamra.group_tax)."""
+	from kamra.group_tax import on_site
+	if charge_type == "Room Levy" and on_site(company):
+		return False
 	rules = frappe.get_all(
 		"Company Billing Rule",
 		filters={"parent": company},
@@ -537,14 +548,16 @@ def target_folio(reservation, charge_type: str, is_alcohol: int = 0) -> str:
 	payer = _payer(reservation, charge_type, is_alcohol)
 	if payer == "group":
 		return open_group_folio(reservation.group_booking)
+	if payer == "city_tax":
+		return open_group_folio(reservation.group_booking, city_tax=True)
 	if payer == "company":
 		return open_company_folio(reservation)
 	return open_folio(reservation)
 
 
 def _payer(reservation, charge_type: str, is_alcohol: int = 0) -> str | None:
-	"""target_folio's choice without opening anything: "group", "company", or
-	None for the guest's own folio."""
+	"""target_folio's choice without opening anything: "group", "city_tax" (the
+	tour's own bill for it), "company", or None for the guest's own folio."""
 	if not is_alcohol:
 		group = reservation.get("group_booking")
 		if group:
@@ -554,6 +567,10 @@ def _payer(reservation, charge_type: str, is_alcohol: int = 0) -> str | None:
 			if g.company and _company_pays(
 					g.company, charge_type, reservation.get("property")):
 				return "group"
+			if charge_type == "Room Levy":
+				from kamra.group_tax import on_site
+				if on_site(g.company):
+					return "city_tax"
 			if g.master_reservation and not reservation.get("pays_own_charges"):
 				covered = COMPANY_BILLING_DEFAULTS.get(g.master_pays, frozenset())
 				if covered is None or charge_type in covered:
@@ -628,7 +645,7 @@ def _company_has_own_bill(reservation_name: str) -> bool:
 		JOIN `tabFolio` f ON fc.parent = f.name
 		LEFT JOIN `tabGroup Booking` g ON g.name = f.group_booking
 		WHERE ((f.folio_type = 'Company' AND f.reservation = %(res)s)
-		    OR (f.folio_type = 'Group' AND IFNULL(g.company, '') != ''
+		    OR (f.folio_type = 'Group' AND f.city_tax_bill = 0 AND IFNULL(g.company, '') != ''
 		        AND IFNULL(fc.reservation, f.reservation) = %(res)s))
 		  AND """ + NOT_VOIDED + " LIMIT 1", {"res": reservation_name}):
 		return True

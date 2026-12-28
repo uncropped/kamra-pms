@@ -553,6 +553,13 @@ named, room charges, paid so far and still to pay.
 - **Bill:** **Who pays**: the main guest or the company, and **Each
   guest's own bill** with what each guest owes for their extras.
 
+**City tax of a tour.** Many operators leave the city tax out of their
+invoice: the tour guide pays it for everyone at the hotel. Tick **Guests pay
+the city tax at the hotel** on the company. The group then gets a city tax
+bill of its own, apart from the operator's. The group's screen shows what it
+comes to for the whole stay; press **Take city tax** when the guide pays, on
+arrival or later. The last room can't check out while it is unpaid.
+
 Kamra warns you before the hold date if the group has used fewer rooms
 than agreed. For events tied to the group, see [Banquets](/banquets).
 

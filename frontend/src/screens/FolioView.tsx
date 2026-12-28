@@ -230,6 +230,8 @@ interface SiblingFolio {
   payments_total: number
   /** a guest's own bill in a shared room, made out to them */
   bill_to_name?: string | null
+  /** the city tax a tour pays at the hotel */
+  city_tax_bill?: 0 | 1
   /** the company a Company or Group bill goes to */
   company?: string | null
   /** an open bill of another room of the group (listed for the group's bill) */
@@ -243,6 +245,7 @@ interface SiblingFolio {
  *  folio and opens a fresh one) names the settled one by its invoice number,
  *  and numbers open ones that still share a type. */
 function folioLabel(siblings: SiblingFolio[], s: SiblingFolio, tr: (s: string, v?: Record<string, string | number>) => string) {
+  if (s.city_tax_bill) return `${tr("City tax")} · ${s.bill_to_name}`
   if (s.bill_to_name) return s.bill_to_name
   const same = siblings.filter((x) => x.folio_type === s.folio_type)
   if (s.folio_type === "Extra") {

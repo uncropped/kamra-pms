@@ -8089,5 +8089,19 @@
   "Put on the group bill now": "Jetzt auf die Gruppenrechnung",
   "The extras are on the group bill.": "Die Extras sind auf der Gruppenrechnung.",
   "Otherwise they go on the group bill on the last night.": "Sonst kommen sie in der letzten Nacht auf die Gruppenrechnung.",
-  "Rooms kept per night": "Zimmer pro Nacht"
+  "Rooms kept per night": "Zimmer pro Nacht",
+  "City tax": "Kurtaxe",
+  "City tax of {v0} received.": "Kurtaxe von {v0} erhalten.",
+  "City tax, paid by the tour guide": "Kurtaxe, zahlt die Reiseleitung",
+  "{v0} to pay": "{v0} zu zahlen",
+  "{v0} paid too much: refund it on the bill": "{v0} zu viel bezahlt: auf der Rechnung zurückerstatten",
+  "Paid: {v0}": "Bezahlt: {v0}",
+  "Nothing to pay yet": "Noch nichts zu zahlen",
+  "Open city tax bill": "Kurtaxe-Rechnung öffnen",
+  "Take city tax": "Kurtaxe kassieren",
+  "For the {v0} guests in {v1} named rooms, whole stay. It is not on the operator's bill.": "Für die {v0} Gäste in {v1} Zimmern mit Namen, ganzer Aufenthalt. Steht nicht auf der Rechnung des Veranstalters.",
+  "Guests pay the city tax at the hotel": "Gäste zahlen die Kurtaxe im Hotel",
+  "City tax, paid by the guests at the hotel": "Kurtaxe, zahlen die Gäste im Hotel",
+  "This group's city tax is on the group bill.": "Die Kurtaxe dieser Gruppe ist auf der Gruppenrechnung.",
+  "There is no city tax left to pay.": "Es ist keine Kurtaxe mehr offen."
 }

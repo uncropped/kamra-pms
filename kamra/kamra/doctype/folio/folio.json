@@ -21,6 +21,7 @@
   "status",
   "folio_type",
   "group_booking",
+  "city_tax_bill",
   "opened_on",
   "closed_on",
   "invoice_number",
@@ -246,12 +247,21 @@
    "fieldtype": "Link",
    "label": "Group Booking",
    "options": "Group Booking"
+  },
+  {
+   "default": "0",
+   "depends_on": "city_tax_bill",
+   "description": "The city tax a tour pays at the hotel, apart from the operator's bill.",
+   "fieldname": "city_tax_bill",
+   "fieldtype": "Check",
+   "label": "City tax bill of a tour",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-24 12:00:00.000000",
+ "modified": "2026-12-28 20:30:00.000000",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Folio",

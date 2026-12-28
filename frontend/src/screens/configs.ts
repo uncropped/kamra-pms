@@ -710,6 +710,7 @@ export const companiesConfig: ScreenConfig = {
     { field: "contact_email", label: "Contact email", type: "data" },
     { field: "negotiated_rate_plan", label: "Negotiated rate plan", type: "link", linkDoctype: "Rate Plan" },
     { field: "credit_allowed", label: "Credit allowed (city ledger)", type: "check" },
+    { field: "city_tax_on_site", label: "Guests pay the city tax at the hotel", type: "check" },
     { field: "disabled", label: "Disabled", type: "check" },
   ],
   extra: CompanyExtras,

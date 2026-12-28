@@ -19,6 +19,7 @@ import { changeGroupMode, groupPaymentDetails, type GroupPayment } from "../lib/
 import { isCash } from "../lib/splitPayment"
 import { chosenPayload, getGroupContracts, type ChosenExtras, type GroupContract, type GroupExtra } from "../lib/groupContracts"
 import GroupExtrasPicker from "./GroupExtrasPicker"
+import CityTaxPanel, { type CityTax } from "./CityTaxPanel"
 
 /** One group, in the order the desk works it. A "What to do next" box
  *  follows the group's stage (quotation, before arrival, arrival day, in
@@ -110,6 +111,8 @@ interface Detail {
     attendees: number
     quoted_amount: number
   } | null
+  /** the city tax bill of a tour that pays it at the hotel */
+  city_tax: CityTax | null
   master_folio: string | null
   master_folio_status: string | null
   master_folio_balance: number
@@ -586,6 +589,11 @@ export default function GroupControl({
 
       {error && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{translate(error)}</div>}
       {notice && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</div>}
+
+      {/* on every tab while the tour is here and still owes it */}
+      {d.city_tax && shownTab !== "bill" && d.city_tax.due > 0.004 && today >= g.check_in_date && toArrive + inHouse > 0 && (
+        <CityTaxPanel group={name} tax={d.city_tax} busy={busy} act={act} onDone={setNotice} />
+      )}
 
       {/* tabs */}
       <div className="flex gap-1 border-b border-zinc-200" role="tablist">
@@ -1257,6 +1265,13 @@ export default function GroupControl({
               )}
             </div>
           </div>
+
+          {d.city_tax && (
+            <div>
+              <h3 className={sectionTitle}>{translate("City tax")}</h3>
+              <CityTaxPanel group={name} tax={d.city_tax} busy={busy} act={act} onDone={setNotice} />
+            </div>
+          )}
 
           <LinkedRecords doctype="Group Booking" name={name} exclude={["group"]} />
         </div>

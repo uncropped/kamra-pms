@@ -20,6 +20,7 @@
   "negotiated_rate_plan",
   "column_break_b",
   "credit_allowed",
+  "city_tax_on_site",
   "travel_agent",
   "disabled",
   "sb_billing_rules",
@@ -103,6 +104,13 @@
   },
   {
    "default": "0",
+   "description": "For tour operators: the tax never goes on their bill. A group gets one city tax bill for the tour guide to pay.",
+   "fieldname": "city_tax_on_site",
+   "fieldtype": "Check",
+   "label": "Guests pay the city tax at the hotel"
+  },
+  {
+   "default": "0",
    "description": "An OTA or travel agency: what it owes is money the guest already paid it, still to be paid out to the hotel",
    "fieldname": "travel_agent",
    "fieldtype": "Check",
@@ -130,7 +138,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-28 20:30:00.000000",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Corporate Account",

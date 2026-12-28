@@ -50,6 +50,8 @@ interface Quote {
     cutoff_date: string
     attrition_pct: number
     deposit_due: number
+    /** the guests pay the city tax at the hotel: not in this total */
+    city_tax_on_site: boolean
   }
   prices: { rows: PriceRow[]; extras: GroupExtra[]; meal: { label: string; guests: number; before_tax: number; total: number } | null; nights: number; before_tax: number; tax: number; levy: number; total: number }
   issued_on: string
@@ -163,10 +165,13 @@ export default function GroupQuotation() {
           <tfoot>
             <tr><td colSpan={5} className="pt-3 text-right text-zinc-500">{translate(prices.meal || prices.extras.length ? "Total before tax" : "Rooms before tax")}</td><td className="pt-3 text-right">{money(prices.before_tax)}</td></tr>
             <tr><td colSpan={5} className="text-right text-zinc-500">{translate(p.tax_label)}</td><td className="text-right">{money(prices.tax)}</td></tr>
-            {prices.levy > 0 && (
+            {prices.levy > 0 && !g.city_tax_on_site && (
               <tr><td colSpan={5} className="text-right text-zinc-500">{translate("Room levy")}</td><td className="text-right">{money(prices.levy)}</td></tr>
             )}
-            <tr className="text-base font-semibold"><td colSpan={5} className="pt-1 text-right">{translate("Total")}</td><td className="pt-1 text-right">{money(prices.total)}</td></tr>
+            <tr className="text-base font-semibold"><td colSpan={5} className="pt-1 text-right">{translate("Total")}</td><td className="pt-1 text-right">{money(prices.total - (g.city_tax_on_site ? prices.levy : 0))}</td></tr>
+            {prices.levy > 0 && g.city_tax_on_site && (
+              <tr><td colSpan={5} className="text-right text-zinc-500">{translate("City tax, paid by the guests at the hotel")}</td><td className="text-right text-zinc-500">{money(prices.levy)}</td></tr>
+            )}
             {g.deposit_due > 0 && (
               <tr><td colSpan={5} className="pt-2 text-right text-zinc-600">{translate("Deposit to confirm")}</td><td className="pt-2 text-right font-medium">{money(g.deposit_due)}</td></tr>
             )}

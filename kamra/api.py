@@ -3948,7 +3948,7 @@ def change_stay_company(reservation: str, reason: str,
 
 _FOLIO_LIST_FIELDS = ["name", "folio_type", "status", "invoice_number",
                       "grand_total", "payments_total", "balance",
-                      "bill_to_name"]
+                      "bill_to_name", "city_tax_bill"]
 
 
 @frappe.whitelist()
@@ -3981,7 +3981,7 @@ def reservation_folios(reservation: str, group_rooms: int = 0):
 	for r in rows:
 		if r.folio_type == "Company":
 			r["company"] = stay_company
-		elif r.folio_type == "Group":
+		elif r.folio_type == "Group" and not r.city_tax_bill:
 			r["company"] = group_company or stay_company
 	if group and cint(group_rooms):
 		rows += _other_room_folios(group, reservation)
@@ -4021,7 +4021,7 @@ def group_folios(group_booking: str):
 	"""The whole group's billing picture: the master folio plus every
 	member reservation's folios, with balances."""
 	master = frappe.get_all(
-		"Folio", filters={"group_booking": group_booking,
+		"Folio", filters={"group_booking": group_booking, "city_tax_bill": 0,
 		                  "folio_type": "Group"},
 		fields=_FOLIO_LIST_FIELDS)
 	members = frappe.get_all(
@@ -4052,7 +4052,7 @@ def set_group_master(group_booking: str, reservation: str):
 	gb.db_set(updates)
 	bill = frappe.db.get_value(
 		"Folio", {"group_booking": gb.name, "folio_type": "Group",
-		          "status": "Open"})
+		          "city_tax_bill": 0, "status": "Open"})
 	if bill:
 		frappe.db.set_value("Folio", bill, {
 			"reservation": reservation,
@@ -4097,7 +4097,7 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 	assert_property_access(gb.property)
 	folio = frappe.db.get_value(
 		"Folio", {"group_booking": gb.name, "folio_type": "Group",
-		          "status": "Open"})
+		          "city_tax_bill": 0, "status": "Open"})
 	if not folio:
 		frappe.throw(_("This group has no open group bill."))
 	digits = calc_digits(gb.property)
@@ -7651,6 +7651,9 @@ def check_out(reservation: str, credit_override_reason: str | None = None,
 		           rationale=room_check_skip_reason.strip())
 	log_action("check_out", "Reservation", doc.name, doc.property,
 	           rationale=f"{doc.guest_name} departed")
+	if doc.get("group_booking"):
+		from kamra.group_tax import close_if_settled
+		close_if_settled(doc.group_booking)
 	out = {"ok": True, "reservation": doc.name}
 	if credit:
 		out["credit_warnings"] = [
@@ -11660,6 +11663,7 @@ def group_quotation(group_booking: str):
 	gb = frappe.get_doc("Group Booking", group_booking)
 	assert_property_access(gb.property)
 	prop = frappe.get_doc("Property", gb.property)
+	from kamra.group_tax import on_site
 	from kamra.localization import pack_for
 	ctx = pack_for(gb.property).invoice_context(prop) or {}
 	prices = _block_prices(gb.property, str(gb.check_in_date), str(gb.check_out_date), [
@@ -11686,6 +11690,7 @@ def group_quotation(group_booking: str):
 			"status": gb.status, "company": gb.company and frappe.db.get_value(
 				"Corporate Account", gb.company, "company_name") or gb.company,
 			"contact": contact, "master_pays": gb.get("master_pays"),
+			"city_tax_on_site": on_site(gb.company),
 			"check_in_date": str(gb.check_in_date), "check_out_date": str(gb.check_out_date),
 			"cutoff_date": str(effective_cutoff(gb.cutoff_date, gb.check_in_date)),
 			"attrition_pct": flt(gb.get("attrition_pct")),
@@ -11706,7 +11711,7 @@ def _group_money(gb, prices: dict, rooming: list, extras: list | None = None) ->
 	booked = sum(flt(r.amount_after_tax) for r in live)
 	group_folios = frappe.get_all(
 		"Folio", filters={"group_booking": gb.name, "folio_type": "Group"},
-		fields=["name", "payments_total", "balance"])
+		fields=["name", "payments_total", "balance", "city_tax_bill"])
 	member_folios = frappe.get_all(
 		"Folio", filters={"reservation": ("in", [r.name for r in live] or [""]),
 		                  "folio_type": ("!=", "Group")},
@@ -11726,7 +11731,7 @@ def _group_money(gb, prices: dict, rooming: list, extras: list | None = None) ->
 	deposits = flt(frappe.db.sql(
 		"""SELECT COALESCE(SUM(amount), 0) FROM `tabFolio Payment`
 		   WHERE parent IN %(f)s AND payment_kind = 'Advance'""",
-		{"f": [f.name for f in group_folios] or [""]})[0][0])
+		{"f": [f.name for f in group_folios if not f.city_tax_bill] or [""]})[0][0])
 	paid = sum(flt(f.payments_total) for f in group_folios + member_folios)
 	unbilled = sum(x["total"] * max(0, x["charged_qty"] - x["posted_qty"]) / x["charged_qty"]
 	               for x in extras or [] if x["charged_qty"])
@@ -11836,7 +11841,7 @@ def group_detail(group_booking: str):
 			["name", "venue", "event_type", "event_date", "status",
 			 "attendees", "quoted_amount"], as_dict=True)
 	bill = frappe.get_all(
-		"Folio", filters={"group_booking": gb.name, "folio_type": "Group"},
+		"Folio", filters={"group_booking": gb.name, "folio_type": "Group", "city_tax_bill": 0},
 		fields=["name", "status", "balance"], order_by="creation desc", limit=1)
 	bill = bill[0] if bill else None
 	master = bill.name if bill else None
@@ -11851,9 +11856,11 @@ def group_detail(group_booking: str):
 	rooms_total = sum(max(per_type.get(t, 0), live.get(t, 0))
 	                  for t in set(per_type) | set(live))
 	from kamra.business_date import get_business_date
+	from kamra.group_tax import state as city_tax
 	from kamra.settings import get_setting
 	return {
 		"business_date": get_business_date(gb.property),
+		"city_tax": city_tax(gb.name, gb.company),
 		"room_check_before_checkout": cint(get_setting(gb.property, "hk_room_check_before_checkout", 0)),
 		"group": {
 			"rooms_total": rooms_total,

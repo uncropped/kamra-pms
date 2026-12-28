@@ -220,7 +220,8 @@ def _billing(res) -> dict:
 		group_name = frappe.db.get_value("Group Booking", res.group_booking,
 		                                 "group_name") or res.group_booking
 		master = frappe.db.get_value(
-			"Folio", {"group_booking": res.group_booking, "folio_type": "Group"},
+			"Folio", {"group_booking": res.group_booking, "folio_type": "Group",
+			          "city_tax_bill": 0},
 			"name")
 	is_ota = res.source == "OTA" or bool(res.get("ota_ref"))
 	if master:
