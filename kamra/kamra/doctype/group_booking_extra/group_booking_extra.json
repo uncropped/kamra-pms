@@ -1,0 +1,68 @@
+{
+ "actions": [],
+ "creation": "2026-12-28 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "experience",
+  "charge_by",
+  "price",
+  "quantity",
+  "posted_qty"
+ ],
+ "fields": [
+  {
+   "fieldname": "experience",
+   "fieldtype": "Link",
+   "label": "Extra",
+   "options": "Experience",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "charge_by",
+   "fieldtype": "Select",
+   "label": "Charged per",
+   "options": "Guest and night\nGuest and stay\nRoom and night\nGroup and night\nGroup and stay",
+   "default": "Guest and night",
+   "reqd": 1,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "price",
+   "fieldtype": "Currency",
+   "label": "Price",
+   "in_list_view": 1,
+   "non_negative": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "quantity",
+   "fieldtype": "Float",
+   "label": "How Many",
+   "in_list_view": 1,
+   "non_negative": 1,
+   "description": "Guests, rooms or coaches. Blank: every paying guest or room, or one."
+  },
+  {
+   "fieldname": "posted_qty",
+   "fieldtype": "Float",
+   "label": "On the Bill",
+   "read_only": 1,
+   "no_copy": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-28 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Kamra",
+ "name": "Group Booking Extra",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

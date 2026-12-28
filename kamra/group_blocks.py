@@ -14,6 +14,7 @@ date, then flow back automatically.
 - The hold ends at the group's cutoff_date. New groups get a default cutoff
   of 7 days before arrival (the day before arrival for a short-lead block).
   A legacy group with no cutoff holds until its arrival date.
+- A tour operator's standing allotment (kamra.allotments) is held the same way.
 - release_expired_blocks (every 15 minutes) writes the release record once
   the cutoff passes: rooms_released per block row, released_on on the group,
   and an Agent Action Log entry; then refreshes the OTA push.
@@ -29,12 +30,15 @@ from kamra.reservation_state import LIVE_STATUSES
 DEFAULT_RELEASE_DAYS = 7
 
 
-def default_cutoff(check_in_date) -> str | None:
+def default_cutoff(check_in_date, contract: str | None = None) -> str | None:
 	"""Release date for a new block: 7 days before arrival, or - when the
 	block is made inside that window - the day before arrival (never in the
-	past, never after arrival)."""
+	past, never after arrival). A group on a rate table is sold on its
+	operator's cancellation terms, so its rooms stay until arrival."""
 	if not check_in_date:
 		return None
+	if contract:
+		return str(getdate(check_in_date))
 	arrival = getdate(check_in_date)
 	cutoff = getdate(add_days(arrival, -DEFAULT_RELEASE_DAYS))
 	today = getdate(nowdate())
@@ -95,6 +99,20 @@ def group_nights(check_in_date, check_out_date) -> list[str]:
 	return [str(add_days(ci, i)) for i in range(max((co - ci).days, 1))]
 
 
+def stay_covers(stay, night) -> bool:
+	"""Does the stay use the night? A day-use stay uses the day it is on."""
+	ci, co = getdate(stay.check_in_date), getdate(stay.check_out_date)
+	return ci <= night and (night < co or ci == co == night)
+
+
+def left_by_night(row, group, stays: list) -> dict[str, int]:
+	"""{night: rooms of the block row not picked up by `stays`}."""
+	nightly = parse_nightly(row.nightly_counts)
+	return {d: max(0, nightly.get(d, int(row.rooms_blocked or 0))
+	               - sum(1 for s in stays if stay_covers(s, getdate(d))))
+	        for d in group_nights(group.check_in_date, group.check_out_date)}
+
+
 def unpicked_by_night(group: str, room_type: str, *,
                       for_update: bool = False) -> dict[str, int]:
 	"""{night: rooms of the block still held} over the group's nights. A
@@ -114,7 +132,6 @@ def unpicked_by_night(group: str, room_type: str, *,
 		return {}
 	gb = frappe.db.get_value("Group Booking", group,
 	                         ["check_in_date", "check_out_date"], as_dict=True)
-	nightly = parse_nightly(row.nightly_counts)
 	# a stay that has checked out used its nights too
 	if for_update:
 		stays = frappe.db.sql(
@@ -128,15 +145,7 @@ def unpicked_by_night(group: str, room_type: str, *,
 			"group_booking": group, "room_type": room_type,
 			"status": ("in", [*LIVE_STATUSES, "Checked Out"])},
 			fields=["check_in_date", "check_out_date"])
-	out = {}
-	for d in group_nights(gb.check_in_date, gb.check_out_date):
-		night = getdate(d)
-		picked = sum(1 for s in stays
-		             if getdate(s.check_in_date) <= night
-		             and (night < getdate(s.check_out_date)
-		                  or getdate(s.check_in_date) == getdate(s.check_out_date) == night))
-		out[d] = max(0, nightly.get(d, int(row.rooms_blocked or 0)) - picked)
-	return out
+	return left_by_night(row, gb, stays)
 
 
 def _unpicked(group: str, room_type: str, nights: list | None = None) -> int:
@@ -149,19 +158,21 @@ def _unpicked(group: str, room_type: str, nights: list | None = None) -> int:
 
 
 def block_hold(property: str, room_type: str, check_in_date, check_out_date,
-               for_group: str | None = None) -> int:
-	"""Rooms of `room_type` held by group blocks on the busiest night of the
-	window."""
-	nights = group_nights(check_in_date, check_out_date)
-	return sum(_unpicked(gb.name, room_type, nights) for gb in _holding_groups(
-		property, check_in_date, check_out_date, for_group))
+               for_group: str | None = None, for_contract: str | None = None) -> int:
+	"""Rooms of `room_type` held by group blocks and operator allotments on
+	the busiest night of the window."""
+	return max(block_hold_by_night(
+		property, room_type, group_nights(check_in_date, check_out_date),
+		for_group, for_contract=for_contract).values(), default=0)
 
 
 def block_hold_by_night(property: str, room_type: str, nights: list,
                         for_group: str | None = None,
-                        for_update: bool = False) -> dict[str, int]:
-	"""Per-night hold for `room_type`: {date: rooms held}. One read of the
-	groups for the whole range, then each group counts on its own nights."""
+                        for_update: bool = False,
+                        for_contract: str | None = None) -> dict[str, int]:
+	"""Per-night hold for `room_type`: {date: rooms held}, by group blocks and
+	by operator allotments (kamra.allotments). One read of the groups for the
+	whole range, then each group counts on its own nights."""
 	if not nights:
 		return {}
 	dates = [getdate(d) for d in nights]
@@ -172,6 +183,10 @@ def block_hold_by_night(property: str, room_type: str, nights: list,
 		held = unpicked_by_night(gb.name, room_type, for_update=for_update)
 		for d in dates:
 			out[str(d)] += held.get(str(d), 0)
+	from kamra.allotments import held as allotted
+	for d, n in allotted(property, nights, for_group, for_contract,
+	                     for_update).get(room_type, {}).items():
+		out[d] += n
 	return out
 
 

@@ -17,6 +17,11 @@
   "rates",
   "sb_meals",
   "meals",
+  "sb_extras",
+  "extras",
+  "sb_allotments",
+  "allotments",
+  "allotment_checked_on",
   "sb_terms",
   "terms"
  ],
@@ -90,6 +95,37 @@
    "options": "Group Contract Meal"
   },
   {
+   "fieldname": "sb_extras",
+   "fieldtype": "Section Break",
+   "label": "Extras"
+  },
+  {
+   "fieldname": "extras",
+   "fieldtype": "Table",
+   "label": "Extras",
+   "options": "Group Contract Extra"
+  },
+  {
+   "fieldname": "sb_allotments",
+   "fieldtype": "Section Break",
+   "label": "Allotment"
+  },
+  {
+   "fieldname": "allotments",
+   "fieldtype": "Table",
+   "label": "Allotment",
+   "options": "Group Contract Allotment",
+   "description": "Rooms kept for the operator every night, given back by themselves."
+  },
+  {
+   "fieldname": "allotment_checked_on",
+   "fieldtype": "Date",
+   "label": "Releases Sent On",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
    "fieldname": "sb_terms",
    "fieldtype": "Section Break",
    "label": "Terms"
@@ -102,7 +138,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-28 12:00:00.000000",
+ "modified": "2026-12-28 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Group Contract",

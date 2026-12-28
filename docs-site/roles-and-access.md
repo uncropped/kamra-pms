@@ -301,7 +301,7 @@ Generated from the code by `docs-site/gen_permissions.py`.
 | Folio Ledger Entry | Export books (`export_books`) | Finance, Hotel Admin, Kamra Agent, System Manager | `accounting.export_invoices` |
 | Group Booking | Bill group (`bill_group`) | Finance, Front Desk, Hotel Admin, Kamra Agent, System Manager | `api.group_master_folio`, `api.group_folios`, `api.settle_group_bill` |
 | Group Booking | Book group (`book_group`) | Front Desk, Hotel Admin, Kamra Agent, System Manager | `api.create_group_booking`, `api.create_group_with_rooming_list`, `api.set_rooming_names` and 6 more |
-| Group Booking | Manage group (`manage_group`) | Front Desk, Hotel Admin, Kamra Agent, Revenue Manager, System Manager | `api.set_group_master`, `api.group_price_preview`, `api.group_quotation` and 5 more |
+| Group Booking | Manage group (`manage_group`) | Front Desk, Hotel Admin, Kamra Agent, Revenue Manager, System Manager | `api.set_group_master`, `api.group_price_preview`, `api.group_quotation` and 7 more |
 | Group Booking | Override group bill (`override_group_bill`) | Hotel Admin, System Manager | checked inside Kamra |
 | Group Booking | Rooming template (`rooming_template`) | Front Desk, Hotel Admin, Revenue Manager, System Manager | `api.rooming_list_template` |
 | Guest | Configure (`configure`) | Hotel Admin, System Manager | `api.set_guest_blacklist`, `api.merge_guests`, `api.anonymize_guest` and 1 more |

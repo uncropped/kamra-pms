@@ -69,6 +69,8 @@ scheduler_events = {
 			"kamra.reservation_state.expire_holds",
 			# group blocks past their cutoff give unpicked rooms back to sale
 			"kamra.group_blocks.release_expired_blocks",
+			# operator allotments: tell the channels which nights came back
+			"kamra.allotments.release_due",
 			"kamra.no_show.release_non_guaranteed_arrivals",
 			# iCal calendars from Airbnb, Vrbo, Booking.com (kamra.ical)
 			"kamra.ical.sync_all",

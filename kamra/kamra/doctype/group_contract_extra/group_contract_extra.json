@@ -1,0 +1,49 @@
+{
+ "actions": [],
+ "creation": "2026-12-28 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "experience",
+  "charge_by",
+  "price"
+ ],
+ "fields": [
+  {
+   "fieldname": "experience",
+   "fieldtype": "Link",
+   "label": "Extra",
+   "options": "Experience",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "charge_by",
+   "fieldtype": "Select",
+   "label": "Charged per",
+   "options": "Guest and night\nGuest and stay\nRoom and night\nGroup and night\nGroup and stay",
+   "default": "Guest and night",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "price",
+   "fieldtype": "Currency",
+   "label": "Price",
+   "in_list_view": 1,
+   "non_negative": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-28 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Kamra",
+ "name": "Group Contract Extra",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

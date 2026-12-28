@@ -2779,7 +2779,8 @@ inside them. Blocked rooms with no guest stay held until the cutoff.
 group (omit both, or pass `company`, for a company-paid group).
 `contract` is the group rate table (kamra.group_contracts) every room is
 priced from: omit it for the company's own, "" for none. `contract_meal`
-is one of its meals. A guests row's `use` is "Double for one" or "Free";
+is one of its meals and `contract_extras` its extras the group takes
+([{experience, quantity}], 0 = everyone). A guests row's `use` is "Double for one" or "Free";
 free places the table gives are then filled up.
 `quotation_only` saves an Open group (a proposal): nothing is held or
 booked until the block is confirmed. Everything is checked before the
@@ -2804,6 +2805,7 @@ group is made, so a refusal leaves nothing behind.
 | `quotation_only` | no | `0` |
 | `contract` | no | `None` |
 | `contract_meal` | no | `None` |
+| `contract_extras` | no | `None` |
 
 ### `kamra.api.inventory_availability`
 
@@ -2835,7 +2837,9 @@ is being put in the room now (check-in, walk-in, allocation for today):
 a room whose occupant is still Checked In is then left out until they
 check out - the same rule Reservation.validate_room_vacant enforces.
 
-accessible=1 keeps only rooms marked Accessible (#536).
+accessible=1 keeps only rooms marked Accessible (#536). `contract` is
+the group rate table a new group will be on: the rooms kept for its
+operator are free to it.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -2846,6 +2850,7 @@ accessible=1 keeps only rooms marked Accessible (#536).
 | `group_booking` | no | `None` |
 | `ready_now` | no | `0` |
 | `accessible` | no | `0` |
+| `contract` | no | `None` |
 
 ### `kamra.api.rooms_to_sell`
 
@@ -2856,7 +2861,8 @@ dates by the rules saving a booking applies. Stays with no room number
 count, so a figure can be lower than the rooms available_rooms lists.
 `without_room` is true when no room can be given for the whole stay but a
 booking without a room number would still be accepted. Pass ready_now=1
-for a guest taking the room now.
+for a guest taking the room now, and `contract` for a new group on that
+rate table: the rooms kept for its operator are free to it.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -2864,6 +2870,7 @@ for a guest taking the room now.
 | `check_in_date` | yes |  |
 | `check_out_date` | yes |  |
 | `ready_now` | no | `0` |
+| `contract` | no | `None` |
 
 ### `kamra.api.room_blocks`
 
@@ -2953,6 +2960,7 @@ always=1 checks it even where the property doesn't require the PIN.
 **GET/POST** · permission: `Group Booking: manage_group` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Kamra Agent`, `Revenue Manager`
 
 The price of a block before it is booked (New group booking).
+`contract_extras` as set_group_extras takes them.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -2962,6 +2970,7 @@ The price of a block before it is booked (New group booking).
 | `blocks` | yes |  |
 | `contract` | no | `None` |
 | `contract_meal` | no | `None` |
+| `contract_extras` | no | `None` |
 
 ### `kamra.api.group_quotation`
 

@@ -5961,7 +5961,7 @@
         "kamra.api.create_group_with_rooming_list"
        ]
       },
-      "description": "The desk's group flow: group -> room blocks -> rooming list ->\nreservations. A Confirmed group holds `blocks` ([{room_type,\nrooms_blocked, block_rate, nightly_counts}]) off sale - nightly_counts\n({\"YYYY-MM-DD\": rooms}) when the number differs night to night, and\nblock_rate the negotiated rate its rooms are billed. Each `guests` row\n({room_type, guest_name, phone, others, check_in_date, check_out_date})\nis booked now against that hold, on the group's dates or its own nights\ninside them. Blocked rooms with no guest stay held until the cutoff.\n\n`master_index` is the guests row whose room pays `master_pays` for the\ngroup (omit both, or pass `company`, for a company-paid group).\n`contract` is the group rate table (kamra.group_contracts) every room is\npriced from: omit it for the company's own, \"\" for none. `contract_meal`\nis one of its meals. A guests row's `use` is \"Double for one\" or \"Free\";\nfree places the table gives are then filled up.\n`quotation_only` saves an Open group (a proposal): nothing is held or\nbooked until the block is confirmed. Everything is checked before the\ngroup is made, so a refusal leaves nothing behind.",
+      "description": "The desk's group flow: group -> room blocks -> rooming list ->\nreservations. A Confirmed group holds `blocks` ([{room_type,\nrooms_blocked, block_rate, nightly_counts}]) off sale - nightly_counts\n({\"YYYY-MM-DD\": rooms}) when the number differs night to night, and\nblock_rate the negotiated rate its rooms are billed. Each `guests` row\n({room_type, guest_name, phone, others, check_in_date, check_out_date})\nis booked now against that hold, on the group's dates or its own nights\ninside them. Blocked rooms with no guest stay held until the cutoff.\n\n`master_index` is the guests row whose room pays `master_pays` for the\ngroup (omit both, or pass `company`, for a company-paid group).\n`contract` is the group rate table (kamra.group_contracts) every room is\npriced from: omit it for the company's own, \"\" for none. `contract_meal`\nis one of its meals and `contract_extras` its extras the group takes\n([{experience, quantity}], 0 = everyone). A guests row's `use` is \"Double for one\" or \"Free\";\nfree places the table gives are then filled up.\n`quotation_only` saves an Open group (a proposal): nothing is held or\nbooked until the block is confirmed. Everything is checked before the\ngroup is made, so a refusal leaves nothing behind.",
       "body": {
        "mode": "raw",
        "raw": "{\n  \"property\": \"Your Property\",\n  \"group_name\": \"<group_name>\",\n  \"check_in_date\": \"2026-08-01\",\n  \"check_out_date\": \"2026-08-03\",\n  \"blocks\": \"<blocks>\",\n  \"phone\": \"+91 90000 00000\",\n  \"attrition_pct\": 0,\n  \"deposit_due\": 0,\n  \"quotation_only\": 0\n}",
@@ -6035,7 +6035,7 @@
         "kamra.api.available_rooms"
        ]
       },
-      "description": "Rooms of a type with no overlapping live reservation - the same\nlogic the double-booking guard enforces, exposed as a query. Confirmed\ngroup blocks hold their unsold rooms out of general sale; pass the\ngroup to book against its own block.\n\nA stay may start on another's departure date, so a room whose guest\ndeparts today is \"free\" for a booking. Pass ready_now=1 when the guest\nis being put in the room now (check-in, walk-in, allocation for today):\na room whose occupant is still Checked In is then left out until they\ncheck out - the same rule Reservation.validate_room_vacant enforces.\n\naccessible=1 keeps only rooms marked Accessible (#536).",
+      "description": "Rooms of a type with no overlapping live reservation - the same\nlogic the double-booking guard enforces, exposed as a query. Confirmed\ngroup blocks hold their unsold rooms out of general sale; pass the\ngroup to book against its own block.\n\nA stay may start on another's departure date, so a room whose guest\ndeparts today is \"free\" for a booking. Pass ready_now=1 when the guest\nis being put in the room now (check-in, walk-in, allocation for today):\na room whose occupant is still Checked In is then left out until they\ncheck out - the same rule Reservation.validate_room_vacant enforces.\n\naccessible=1 keeps only rooms marked Accessible (#536). `contract` is\nthe group rate table a new group will be on: the rooms kept for its\noperator are free to it.",
       "body": {
        "mode": "raw",
        "raw": "{\n  \"property\": \"Your Property\",\n  \"room_type\": \"Your Property-DLX\",\n  \"check_in_date\": \"2026-08-01\",\n  \"check_out_date\": \"2026-08-03\",\n  \"ready_now\": 0,\n  \"accessible\": 0\n}",
@@ -6072,7 +6072,7 @@
         "kamra.api.rooms_to_sell"
        ]
       },
-      "description": "For each room type on sale, how many stays can still be sold for these\ndates by the rules saving a booking applies. Stays with no room number\ncount, so a figure can be lower than the rooms available_rooms lists.\n`without_room` is true when no room can be given for the whole stay but a\nbooking without a room number would still be accepted. Pass ready_now=1\nfor a guest taking the room now.",
+      "description": "For each room type on sale, how many stays can still be sold for these\ndates by the rules saving a booking applies. Stays with no room number\ncount, so a figure can be lower than the rooms available_rooms lists.\n`without_room` is true when no room can be given for the whole stay but a\nbooking without a room number would still be accepted. Pass ready_now=1\nfor a guest taking the room now, and `contract` for a new group on that\nrate table: the rooms kept for its operator are free to it.",
       "body": {
        "mode": "raw",
        "raw": "{\n  \"property\": \"Your Property\",\n  \"check_in_date\": \"2026-08-01\",\n  \"check_out_date\": \"2026-08-03\",\n  \"ready_now\": 0\n}",
@@ -6368,7 +6368,7 @@
         "kamra.api.group_price_preview"
        ]
       },
-      "description": "The price of a block before it is booked (New group booking).",
+      "description": "The price of a block before it is booked (New group booking).\n`contract_extras` as set_group_extras takes them.",
       "body": {
        "mode": "raw",
        "raw": "{\n  \"property\": \"Your Property\",\n  \"check_in_date\": \"2026-08-01\",\n  \"check_out_date\": \"2026-08-03\",\n  \"blocks\": \"<blocks>\"\n}",

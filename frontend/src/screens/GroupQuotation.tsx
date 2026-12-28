@@ -6,6 +6,7 @@ import { Button } from "../components/ui/button"
 import { cur, fmtAmount } from "../lib/money"
 import { serverError } from "../lib/resource"
 import { t as translate, useUILanguage } from "../lib/i18n"
+import type { GroupExtra } from "../lib/groupContracts"
 
 /** Printable group quotation / proforma - what the group's rooms cost per
  *  type and night, the deposit asked, and the terms - to send the client
@@ -50,7 +51,7 @@ interface Quote {
     attrition_pct: number
     deposit_due: number
   }
-  prices: { rows: PriceRow[]; meal: { label: string; guests: number; before_tax: number; total: number } | null; nights: number; before_tax: number; tax: number; levy: number; total: number }
+  prices: { rows: PriceRow[]; extras: GroupExtra[]; meal: { label: string; guests: number; before_tax: number; total: number } | null; nights: number; before_tax: number; tax: number; levy: number; total: number }
   issued_on: string
 }
 
@@ -152,9 +153,15 @@ export default function GroupQuotation() {
                 <td className="py-2 text-right font-medium">{money(prices.meal.total)}</td>
               </tr>
             )}
+            {prices.extras.map((x) => (
+              <tr key={x.experience} className="border-b border-zinc-100">
+                <td colSpan={5} className="py-2 pr-2">{x.label} × {x.charged_qty}</td>
+                <td className="py-2 text-right font-medium">{money(x.total)}</td>
+              </tr>
+            ))}
           </tbody>
           <tfoot>
-            <tr><td colSpan={5} className="pt-3 text-right text-zinc-500">{translate(prices.meal ? "Total before tax" : "Rooms before tax")}</td><td className="pt-3 text-right">{money(prices.before_tax)}</td></tr>
+            <tr><td colSpan={5} className="pt-3 text-right text-zinc-500">{translate(prices.meal || prices.extras.length ? "Total before tax" : "Rooms before tax")}</td><td className="pt-3 text-right">{money(prices.before_tax)}</td></tr>
             <tr><td colSpan={5} className="text-right text-zinc-500">{translate(p.tax_label)}</td><td className="text-right">{money(prices.tax)}</td></tr>
             {prices.levy > 0 && (
               <tr><td colSpan={5} className="text-right text-zinc-500">{translate("Room levy")}</td><td className="text-right">{money(prices.levy)}</td></tr>

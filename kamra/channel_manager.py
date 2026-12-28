@@ -120,7 +120,8 @@ def ari_snapshot(property: str, connection: str | None, days: int = 90, start=No
 	rate out (None) and gives one row per room type and provider room id,
 	however many rate plans are mapped to it: the outbox prices each mapped
 	plan on its own (kamra.channel_ari)."""
-	from kamra.api import _available_rooms_raw, _block_hold
+	from kamra.api import _available_rooms_raw
+	from kamra.group_blocks import block_hold_by_night
 	from kamra.kamra.doctype.reservation.reservation import villa_locked_nights
 	from kamra.siu.availability import capacity_by_night, has_active_sius
 
@@ -163,6 +164,7 @@ def ari_snapshot(property: str, connection: str | None, days: int = 90, start=No
 		# once for the whole window, not once a night
 		sellable = _sellable_by_night(property, m.room_type, start, end) \
 			if meta[m.room_type]["total"] else None
+		held = block_hold_by_night(property, m.room_type, [add_days(start, i) for i in range(days)])
 		for i in range(days):
 			d = add_days(start, i)
 			d2 = add_days(d, 1)
@@ -170,7 +172,7 @@ def ari_snapshot(property: str, connection: str | None, days: int = 90, start=No
 				row["days"].append({"date": str(d), "available": 0,
 				                    "rate": rate(m.room_type, d, d2)})
 				continue
-			hold = _block_hold(property, m.room_type, d, d2)
+			hold = held.get(str(d), 0)
 			if use_siu:
 				base = siu_caps[i] if i < len(siu_caps) else 0
 				avail = max(0, base - (hold or 0))

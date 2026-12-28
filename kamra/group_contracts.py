@@ -12,6 +12,11 @@ price. Prices are read like any price the desk types: with tax inside when the
 property's rates include tax. Children sleep free in the room; a child's meal
 has its own price.
 
+A table can also list agreed extras (porterage, coach parking) taken from the
+property's Extras. A group chooses the ones it wants; they are charged once,
+to the group bill, on its last night or at the first check-out. Rooms kept
+for the operator are in kamra.allotments.
+
 The booking locks its nights (Reservation Night Rate), so changing the table
 later leaves booked rooms alone until their dates or guests change."""
 
@@ -19,7 +24,7 @@ from decimal import Decimal
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, date_diff, flt, getdate
+from frappe.utils import add_days, cint, date_diff, flt, getdate, nowdate
 
 from kamra.authz import require_perm
 
@@ -128,6 +133,9 @@ def check_group(gb):
 	"""Group Booking.validate: a contract that fits the group."""
 	if not gb.get("contract"):
 		gb.contract_meal = None
+		if any(flt(x.posted_qty) for x in gb.get("extras") or []):
+			frappe.throw(_("Extras of the rate table are already on the group bill."))
+		gb.set("extras", [])
 		return
 	doc = _contract(gb.contract)
 	if doc.property != gb.property:
@@ -145,6 +153,123 @@ def check_group(gb):
 			gb.contract_meal = row.label
 		elif changed or gb.has_value_changed("contract_meal"):
 			frappe.throw(_("{0} is not a meal of the group rate table.").format(gb.contract_meal))
+	check_extras(gb, doc)
+
+
+# -- extras ---------------------------------------------------------------
+
+def check_extras(gb, contract):
+	"""The group's extras cost what the table said when they were chosen, and
+	one on the bill stays on the group."""
+	before = gb.get_doc_before_save()
+	old = {x.experience: x for x in (before.get("extras") if before else [])}
+	same_table = bool(before) and before.get("contract") == gb.contract
+	listed = {x.experience: x for x in contract.extras}
+	seen, keep = set(), []
+	for x in gb.get("extras") or []:
+		name = frappe.db.get_value("Experience", x.experience, "experience_name") or x.experience
+		if x.experience in seen:
+			frappe.throw(_("The extra {0} is listed twice.").format(name))
+		seen.add(x.experience)
+		if flt(x.quantity) < 0:
+			frappe.throw(_("{0}: how many cannot be negative.").format(name))
+		was = old.get(x.experience)
+		source = was if was and (same_table or flt(was.posted_qty)) else listed.get(x.experience)
+		if not source:
+			if was:
+				continue  # the group moved to a table without it
+			frappe.throw(_("{0} is not an extra of the group rate table.").format(name))
+		x.charge_by, x.price = source.charge_by, source.price
+		x.posted_qty = flt(was.posted_qty) if was else 0
+		keep.append(x)
+	if any(flt(x.posted_qty) and x.experience not in seen for x in old.values()):
+		frappe.throw(_("Extras of the rate table are already on the group bill."))
+	gb.set("extras", keep)
+
+
+def extra_quantity(row, guests: float, guest_nights: float, rooms: float,
+                   room_nights: float, nights: int) -> float:
+	"""How often an extra is charged. A number typed on the group (12 guests
+	want it, 2 coaches) replaces the group's own count."""
+	per, _and, nightly = (row.get("charge_by") or "").partition(" and ")
+	nightly = nightly == "night"
+	typed = flt(row.get("quantity"))
+	if typed or per == "Group":
+		return (typed or 1) * (nights if nightly else 1)
+	if per == "Room":
+		return room_nights if nightly else rooms
+	return guest_nights if nightly else guests
+
+
+def price_extras(property: str, rows, **counts) -> list[dict]:
+	"""The rows with their quantity and money, for `extra_quantity`'s counts."""
+	from kamra.folio import addon_row
+	out = []
+	for x in rows or []:
+		qty = extra_quantity(x, **counts)
+		line = addon_row(property, x.get("experience"), qty, price=flt(x.get("price")))
+		if not line:
+			continue
+		levy = line["amount"] * flt(line["levy_percent"]) / 100
+		tax = (line["amount"] + levy) * line["gst_rate"] / 100
+		out.append({"experience": line["experience"], "label": line["description"],
+		            "charge_by": x.get("charge_by"), "price": flt(x.get("price")),
+		            "quantity": flt(x.get("quantity")), "posted_qty": flt(x.get("posted_qty")),
+		            "charged_qty": qty, "before_tax": line["amount"] + levy, "tax": tax,
+		            "total": line["amount"] + levy + tax})
+	return out
+
+
+def booked_counts(group: str) -> dict:
+	"""The group's adults, rooms and nights as booked; a free place pays no
+	extras."""
+	rooms = [r for r in frappe.get_all("Reservation", filters={
+		"group_booking": group, "status": ("in", _LIVE)},
+		fields=["adults", "contract_use", "check_in_date", "check_out_date"]) if not _is_free(r)]
+	per = [(cint(r.adults) or 1, max(date_diff(r.check_out_date, r.check_in_date), 1)) for r in rooms]
+	ci, co = frappe.db.get_value("Group Booking", group, ["check_in_date", "check_out_date"])
+	return {"guests": sum(a for a, _n in per), "guest_nights": sum(a * n for a, n in per),
+	        "rooms": len(per), "room_nights": sum(n for _a, n in per),
+	        "nights": max(date_diff(co, ci), 1)}
+
+
+def post_extras(group: str) -> int:
+	"""Put the group's extras on its bill: what is due less what is there, so
+	it can run again after a guest is added. Something already billed that is
+	no longer due stays for the desk to correct. Returns the lines added."""
+	rows = frappe.db.sql("""SELECT name, experience, charge_by, price, quantity, posted_qty
+	                        FROM `tabGroup Booking Extra` WHERE parent = %s
+	                        ORDER BY idx FOR UPDATE""", (group,), as_dict=True)
+	if not rows:
+		return 0
+	from kamra.folio import (_finer_than_money, _recalculate, addon_row, levy_line,
+	                         open_group_folio)
+	from kamra.ledger import save_folio
+	counts = booked_counts(group)
+	if not counts["rooms"]:
+		return 0
+	doc, added = None, 0
+	for x in rows:
+		due = extra_quantity(x, **counts)
+		qty = due - flt(x.posted_qty)
+		if qty <= 0 or flt(x.price) <= 0:
+			continue
+		doc = doc or frappe.get_doc("Folio", open_group_folio(group))
+		sold = addon_row(doc.property, x.experience, qty, price=flt(x.price))
+		line = {"posting_date": nowdate(), "charge_type": "Misc", "reservation": doc.reservation,
+		        "description": sold["description"], "qty": qty, "rate": sold["rate"],
+		        "amount": sold["amount"], "gst_rate": sold["gst_rate"], "auto_posted": 1}
+		levy = levy_line(doc.property, line, _finer_than_money(doc.property, sold["amount"]),
+		                 sold["levy_percent"]) if sold["levy_percent"] else None
+		doc.append("charges", line)
+		if levy:
+			doc.append("charges", levy)
+		frappe.db.set_value("Group Booking Extra", x.name, "posted_qty", due, update_modified=False)
+		added += 1
+	if doc:
+		_recalculate(doc)
+		save_folio(doc)
+	return added
 
 
 def take_from_group(res):
@@ -228,7 +353,14 @@ def _set_use(reservation: str, use: str):
 
 # -- endpoints ------------------------------------------------------------
 
+def extra_rows(extras) -> list[dict]:
+	extras = frappe.parse_json(extras) if isinstance(extras, str) else extras
+	return [{"experience": x.get("experience"), "quantity": flt(x.get("quantity"))}
+	        for x in extras or [] if x.get("experience")]
+
+
 def _as_dict(doc) -> dict:
+	from kamra.allotments import first_held
 	return {
 		"name": doc.name, "contract_name": doc.contract_name, "company": doc.company,
 		"disabled": cint(doc.disabled), "included_meal_plan": doc.included_meal_plan,
@@ -239,6 +371,13 @@ def _as_dict(doc) -> dict:
 		"meals": [{"label": m.label, "meal_plan": m.meal_plan,
 		           "price_per_adult": flt(m.price_per_adult),
 		           "price_per_child": flt(m.price_per_child)} for m in doc.meals],
+		"extras": [{"experience": x.experience, "charge_by": x.charge_by, "price": flt(x.price),
+		            "label": frappe.db.get_value("Experience", x.experience, "experience_name")}
+		           for x in doc.extras],
+		"allotments": [{"start_date": str(a.start_date), "end_date": str(a.end_date),
+		                "days_of_week": a.days_of_week or "", "rooms": cint(a.rooms),
+		                "release_days": cint(a.release_days), "min_rooms": cint(a.min_rooms),
+		                "held_from": first_held(a)} for a in doc.allotments],
 	}
 
 
@@ -254,6 +393,9 @@ def group_contracts(property: str, company: str | None = None):
 			"Group Contract", filters=filters, pluck="name", order_by="disabled asc, creation desc")],
 		"meal_plans": frappe.get_all("Meal Plan", filters={"property": property, "disabled": 0},
 		                             fields=["name", "label", "code"], order_by="code asc"),
+		"extras": frappe.get_all("Experience", filters={
+			"property": property, "disabled": 0, "posts_as": ("!=", "Credit")},
+			fields=["name", "experience_name", "price"], order_by="experience_name asc"),
 		"companies": frappe.get_all("Corporate Account", filters={"disabled": 0},
 		                            fields=["name", "company_name"], order_by="company_name asc"),
 		"can_edit": bool(frappe.has_permission("Group Contract", "write")),
@@ -281,6 +423,11 @@ def save_group_contract(property: str, contract, name: str | None = None):
 	                  for r in data.get("rates") or []])
 	doc.set("meals", [{f: m.get(f) or None for f in (
 		"label", "meal_plan", "price_per_adult", "price_per_child")} for m in data.get("meals") or []])
+	doc.set("extras", [{f: x.get(f) or None for f in ("experience", "charge_by", "price")}
+	                   for x in data.get("extras") or []])
+	from kamra.allotments import ROW_FIELDS
+	doc.set("allotments", [{f: a.get(f) or None for f in ROW_FIELDS}
+	                       for a in data.get("allotments") or []])
 	doc.save()
 	from kamra.savings import log_action
 	log_action("group_contract_saved", "Group Contract", doc.name, property,
@@ -302,6 +449,24 @@ def set_free_places(group_booking: str):
 	"""Match the group's free singles to what its rate table gives for the
 	guests now booked."""
 	return apply_free_places(group_booking)
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Group Booking", "manage_group", scope={"group_booking": "Group Booking"})
+def set_group_extras(group_booking: str, extras):
+	"""The rate table's extras the group takes: [{experience, quantity}], a
+	quantity of 0 meaning everyone. The price is the table's."""
+	gb = frappe.get_doc("Group Booking", group_booking)
+	gb.set("extras", extra_rows(extras))
+	gb.save(ignore_permissions=True)
+	return {"ok": True, "extras": len(gb.extras)}
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Group Booking", "manage_group", scope={"group_booking": "Group Booking"})
+def bill_group_extras(group_booking: str):
+	"""Put the group's extras on its bill now, instead of on its last night."""
+	return {"added": post_extras(group_booking)}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -341,6 +506,9 @@ def set_group_contract(group_booking: str, contract: str | None = None,
 		frappe.throw(_("Only a Revenue Manager or Hotel Admin can change a group rate."),
 		             frappe.PermissionError)
 	gb = frappe.get_doc("Group Booking", group_booking)
+	if contract and contract != gb.contract and gb.cutoff_date \
+			and getdate(gb.cutoff_date) == getdate(add_days(gb.check_in_date, -7)):
+		gb.cutoff_date = gb.check_in_date  # the default moves to the table's
 	gb.contract, gb.contract_meal = contract or None, contract_meal or None
 	if not contract:
 		if _rooms(gb.name):

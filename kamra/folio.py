@@ -354,8 +354,9 @@ def _post_stay_fee(reservation, folio_name: str, component: str,
 	save_folio(doc)
 
 
-def addon_row(property: str, experience: str, qty: float) -> dict | None:
-	"""A Stay Addon row priced from the Experience. Where extras carry the
+def addon_row(property: str, experience: str, qty: float,
+              price: float | None = None) -> dict | None:
+	"""A Stay Addon row priced from the Experience, or at an agreed `price`. Where extras carry the
 	levy, the levy is kept on the row, as it was sold; the row is before tax."""
 	from kamra.pricing import extra_net, listed_reading
 	exp = experience and frappe.db.get_value(
@@ -363,7 +364,7 @@ def addon_row(property: str, experience: str, qty: float) -> dict | None:
 	if not exp or exp.posts_as == "Credit":  # credits are given on the folio (post_addon), never sold
 		return None
 	reading = listed_reading(property)
-	rate, levy_percent = float(exp.price or 0), 0
+	rate, levy_percent = float((exp.price if price is None else price) or 0), 0
 	if reading["levy_on_extras"] or reading["tax_included"]:
 		rate = round(float(extra_net(property, rate, exp.gst_rate or 0, reading)), 6)
 	if reading["levy_on_extras"]:
@@ -1419,6 +1420,9 @@ def post_remaining_nights(reservation, folios=None) -> int:
 		date = getdate(add_days(date, 1))
 	if not dry:
 		save_folios(folios)
+		if reservation.get("group_booking"):
+			from kamra.group_contracts import post_extras
+			post_extras(reservation.group_booking)
 	return posted
 
 
@@ -2439,8 +2443,11 @@ def run_night_audit(property: str, business_date: str | None = None,
 		},
 		fields=["name"],
 	)
+	leaving = set()  # groups whose last night this is
 	for row in in_house:
 		res = frappe.get_doc("Reservation", row.name)
+		if res.group_booking and getdate(res.check_out_date) <= getdate(add_days(business_date, 1)):
+			leaving.add(res.group_booking)
 		if not frappe.db.get_value(
 				"Folio", {"reservation": res.name, "folio_type": "Guest"}):
 			folio_name = open_folio(res)
@@ -2450,6 +2457,11 @@ def run_night_audit(property: str, business_date: str | None = None,
 			charges_posted += 1
 			amount_posted += Decimal(str(_nightly_room_rate(res, business_date)))
 			log_lines.append(f"posted room night {business_date} for {res.name}")
+	# the extras of a group rate table, so the bill is complete in the morning
+	from kamra.group_contracts import post_extras
+	for group in sorted(leaving):
+		if post_extras(group):
+			log_lines.append(f"posted the rate table extras of {group}")
 
 	# no-shows: closing day D ends D's arrivals too (Opera end of day), so
 	# a confirmed stay due on or before the closed date that never checked

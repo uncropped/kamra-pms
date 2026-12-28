@@ -20,7 +20,7 @@ from kamra.api import (
 WEEK = "sun,mon,tue,wed,thu"
 
 
-class GroupContractsTestCase(IntegrationTestCase):
+class GroupContractFixture(IntegrationTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		frappe.local.lang = "en"
@@ -83,6 +83,8 @@ class GroupContractsTestCase(IntegrationTestCase):
 	def total(self, res):
 		return round(float(res.amount_after_tax), 2)
 
+
+class GroupContractsTestCase(GroupContractFixture):
 	# -- prices -----------------------------------------------------------
 
 	def test_each_room_costs_what_the_table_says(self):
@@ -224,6 +226,95 @@ class GroupContractsTestCase(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			save_group_blocks(out["group_booking"], [
 				{"room_type": self.room_type, "rooms_blocked": 1, "block_rate": 90}])
+
+	# -- extras -----------------------------------------------------------
+
+	def extra(self, name, vat, price=99):
+		return frappe.get_doc({"doctype": "Experience", "property": self.property,
+			"experience_name": name, "price": price, "gst_rate": vat,
+			"show_on_booking_page": 0}).insert(ignore_permissions=True).name
+
+	def table_with_extras(self):
+		self.breakfast, self.bags, self.coach, self.floor = (
+			self.extra(*x) for x in (("Rice breakfast", 3.8), ("Bags", 8.1), ("Coach", 8.1), ("Floor", 3.8)))
+		doc = frappe.get_doc("Group Contract", self.table)
+		for exp, by, price in ((self.breakfast, "Guest and night", 11), (self.bags, "Guest and stay", 7),
+		                       (self.coach, "Group and night", 31), (self.floor, "Room and night", 9)):
+			doc.append("extras", {"experience": exp, "charge_by": by, "price": price})
+		doc.save()
+
+	def group_bill(self, group):
+		return frappe.get_all("Folio Charge", filters={"parenttype": "Folio", "charge_type": "Misc",
+			"parent": ("in", frappe.get_all("Folio", {"group_booking": group, "folio_type": "Group"},
+			                                pluck="name"))},
+			fields=["description", "qty", "total", "gst_rate"], order_by="idx")
+
+	def test_extras_are_counted_and_billed_once(self):
+		self.table_with_extras()
+		# 2 doubles, a single and a free single (one per 4 paying), 2 nights
+		out = self.group([{"adults": 2}, {"adults": 2}, {"adults": 1}], nights=2, contract_extras=[
+			{"experience": self.breakfast}, {"experience": self.bags},
+			{"experience": self.coach, "quantity": 2}, {"experience": self.floor, "quantity": 1}])
+		group = out["group_booking"]
+		self.assertEqual(out["free_places"]["given"], 1)
+		want = {"Rice breakfast": (8, 88), "Bags": (4, 28), "Coach": (4, 124), "Floor": (2, 18)}
+		detail = group_detail(group)
+		self.assertEqual({x["label"]: (x["charged_qty"], round(x["total"], 2))
+		                  for x in detail["group"]["extras"]}, want)
+		rooms = 2 * (111 + 111)
+		self.assertAlmostEqual(detail["money"]["due"], rooms + 258, places=1)
+		self.assertEqual(gc.bill_group_extras(group)["added"], 4)
+		self.assertEqual(gc.post_extras(group), 0)  # never twice
+		rows = self.group_bill(group)
+		self.assertEqual({r.description: (r.qty, round(r.total, 2)) for r in rows}, want)
+		self.assertEqual({r.description: r.gst_rate for r in rows}["Bags"], 8.1)
+		self.assertAlmostEqual(group_detail(group)["money"]["due"], rooms + 258, places=1)
+		# billed: it stays on the group
+		self.assertRaises(frappe.ValidationError, gc.set_group_extras, group, [])
+
+	def test_a_guest_added_later_is_billed_too(self):
+		self.table_with_extras()
+		out = self.group([{"adults": 2}], blocked=2, contract_extras=[{"experience": self.bags}])
+		gc.post_extras(out["group_booking"])
+		pickup_group_room(out["group_booking"], self.room_type, "Late", adults=1)
+		self.assertEqual(gc.post_extras(out["group_booking"]), 1)
+		self.assertEqual([r.qty for r in self.group_bill(out["group_booking"])], [2, 1])
+
+	def test_check_out_puts_the_extras_on_the_bill(self):
+		from kamra.folio import post_remaining_nights
+		self.table_with_extras()
+		out = self.group([{"adults": 2}], contract_extras=[{"experience": self.bags}])
+		for _i in range(2):
+			post_remaining_nights(frappe.get_doc("Reservation", out["created"][0]))
+		self.assertEqual([r.qty for r in self.group_bill(out["group_booking"])], [2])
+
+	def test_the_price_of_an_extra_is_the_tables(self):
+		self.table_with_extras()
+		out = self.group([{"adults": 2}], contract_extras=[{"experience": self.bags}])
+		gb = frappe.get_doc("Group Booking", out["group_booking"])
+		gb.extras[0].price = 1
+		gb.save()
+		self.assertEqual(gb.extras[0].price, 7)
+		table = frappe.get_doc("Group Contract", self.table)
+		table.extras[1].price = 8
+		table.save()
+		gb.reload().save()
+		self.assertEqual(gb.extras[0].price, 7)  # as chosen
+		other = self.extra("Not agreed", 8.1)
+		self.assertRaises(frappe.ValidationError, gc.set_group_extras, gb.name,
+		                  [{"experience": other}])
+
+	def test_preview_and_quotation_show_extras(self):
+		self.table_with_extras()
+		blocks = [{"room_type": self.room_type, "rooms_blocked": 3}]
+		chosen = [{"experience": self.breakfast, "quantity": 0}, {"experience": self.coach}]
+		p = group_price_preview(self.property, self.wed, self.fri, blocks,
+		                        contract=self.table, contract_extras=frappe.as_json(chosen))
+		self.assertEqual([x["total"] for x in p["extras"]], [132, 62])
+		self.assertAlmostEqual(p["total"], 3 * 2 * 111 + 194, places=1)
+		out = self.group([], nights=2, blocked=3, quotation_only=1, contract_extras=chosen)
+		self.assertAlmostEqual(group_quotation(out["group_booking"])["prices"]["total"],
+		                       p["total"], places=1)
 
 	# -- the table itself -------------------------------------------------
 

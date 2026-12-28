@@ -11007,7 +11007,8 @@ def create_group_with_rooming_list(property: str, group_name: str,
                                    deposit_due: float = 0,
                                    quotation_only: int = 0,
                                    contract: str | None = None,
-                                   contract_meal: str | None = None):
+                                   contract_meal: str | None = None,
+                                   contract_extras=None):
 	"""The desk's group flow: group -> room blocks -> rooming list ->
 	reservations. A Confirmed group holds `blocks` ([{room_type,
 	rooms_blocked, block_rate, nightly_counts}]) off sale - nightly_counts
@@ -11021,7 +11022,8 @@ def create_group_with_rooming_list(property: str, group_name: str,
 	group (omit both, or pass `company`, for a company-paid group).
 	`contract` is the group rate table (kamra.group_contracts) every room is
 	priced from: omit it for the company's own, "" for none. `contract_meal`
-	is one of its meals. A guests row's `use` is "Double for one" or "Free";
+	is one of its meals and `contract_extras` its extras the group takes
+	([{experience, quantity}], 0 = everyone). A guests row's `use` is "Double for one" or "Free";
 	free places the table gives are then filled up.
 	`quotation_only` saves an Open group (a proposal): nothing is held or
 	booked until the block is confirmed. Everything is checked before the
@@ -11068,7 +11070,7 @@ def create_group_with_rooming_list(property: str, group_name: str,
 		frappe.throw(_("Only a Revenue Manager or Hotel Admin can set a group rate."),
 		             frappe.PermissionError)
 
-	from kamra.group_contracts import apply_free_places, contract_for
+	from kamra.group_contracts import apply_free_places, contract_for, extra_rows
 	if contract is None and not rates:
 		contract = contract_for(property, company, check_in_date, check_out_date)
 	if contract:
@@ -11081,13 +11083,14 @@ def create_group_with_rooming_list(property: str, group_name: str,
 	for rt, by_night in (counts.items() if not quote_only else []):
 		if len(set(by_night.values())) == 1:
 			n = by_night[nights[0]]
-			free = free_to_sell(property, rt, check_in_date, check_out_date)
+			free = free_to_sell(property, rt, check_in_date, check_out_date,
+			                    for_contract=contract)
 			if free < n:
 				short.append(_("{0}: {1} blocked, {2} free").format(rt, n, free))
 			continue
 		for d, n in by_night.items():
 			night_end = str(add_days(d, 1))
-			free = free_to_sell(property, rt, d, night_end) if n else 0
+			free = free_to_sell(property, rt, d, night_end, for_contract=contract) if n else 0
 			if free < n:
 				short.append(_("{0} on {1}: {2} blocked, {3} free").format(rt, d, n, free))
 	if short:
@@ -11122,6 +11125,7 @@ def create_group_with_rooming_list(property: str, group_name: str,
 		"company": company or None,
 		"contract": contract or None,
 		"contract_meal": (contract and contract_meal) or None,
+		"extras": extra_rows(contract_extras) if contract else [],
 		"group_type": group_type or None,
 		"check_in_date": check_in_date,
 		"check_out_date": check_out_date,
@@ -11201,14 +11205,15 @@ def create_group_with_rooming_list(property: str, group_name: str,
 
 
 def _block_hold(property: str, room_type: str, check_in_date: str,
-                check_out_date: str, for_group: str | None = None) -> int:
+                check_out_date: str, for_group: str | None = None,
+                for_contract: str | None = None) -> int:
 	"""Rooms held by confirmed group blocks overlapping the window that
 	haven't been picked up yet (kamra.group_blocks). A block stops holding
 	once its cutoff passes; the scheduler then writes the release record.
 	The group's own pickups see their held rooms, not a shortage."""
 	from kamra.group_blocks import block_hold
 	return block_hold(property, room_type, check_in_date, check_out_date,
-	                  for_group=for_group)
+	                  for_group=for_group, for_contract=for_contract)
 
 
 @frappe.whitelist()
@@ -11232,7 +11237,8 @@ def inventory_availability(property: str, check_in_date: str, check_out_date: st
 @require_perm("Reservation", "handle_stays")
 def available_rooms(property: str, room_type: str, check_in_date: str,
                     check_out_date: str, group_booking: str | None = None,
-                    ready_now: int = 0, accessible: int = 0):
+                    ready_now: int = 0, accessible: int = 0,
+                    contract: str | None = None):
 	"""Rooms of a type with no overlapping live reservation - the same
 	logic the double-booking guard enforces, exposed as a query. Confirmed
 	group blocks hold their unsold rooms out of general sale; pass the
@@ -11244,7 +11250,9 @@ def available_rooms(property: str, room_type: str, check_in_date: str,
 	a room whose occupant is still Checked In is then left out until they
 	check out - the same rule Reservation.validate_room_vacant enforces.
 
-	accessible=1 keeps only rooms marked Accessible (#536)."""
+	accessible=1 keeps only rooms marked Accessible (#536). `contract` is
+	the group rate table a new group will be on: the rooms kept for its
+	operator are free to it."""
 	# Prefer Sellable Unit availability when SIUs exist for this type
 	# (ADR-003). Fall back to legacy Room SQL during migration.
 	rooms = None
@@ -11261,7 +11269,7 @@ def available_rooms(property: str, room_type: str, check_in_date: str,
 		occupied = in_house_rooms(property)
 		rooms = [r for r in (rooms or []) if r["name"] not in occupied]
 	hold = _block_hold(property, room_type, check_in_date, check_out_date,
-	                   for_group=group_booking)
+	                   for_group=group_booking, for_contract=contract)
 	if hold:
 		rooms = rooms[:max(0, len(rooms) - hold)]
 	if int(accessible or 0):
@@ -11275,13 +11283,14 @@ def available_rooms(property: str, room_type: str, check_in_date: str,
 @frappe.whitelist()
 @require_perm("Reservation", "handle_stays")
 def rooms_to_sell(property: str, check_in_date: str, check_out_date: str,
-                  ready_now: int = 0):
+                  ready_now: int = 0, contract: str | None = None):
 	"""For each room type on sale, how many stays can still be sold for these
 	dates by the rules saving a booking applies. Stays with no room number
 	count, so a figure can be lower than the rooms available_rooms lists.
 	`without_room` is true when no room can be given for the whole stay but a
 	booking without a room number would still be accepted. Pass ready_now=1
-	for a guest taking the room now."""
+	for a guest taking the room now, and `contract` for a new group on that
+	rate table: the rooms kept for its operator are free to it."""
 	from kamra.kamra.doctype.reservation.reservation import uses_member_rooms
 	from kamra.siu.availability import can_save_without_room, free_to_sell
 
@@ -11292,7 +11301,7 @@ def rooms_to_sell(property: str, check_in_date: str, check_out_date: str,
 			"Room Type", filters={"property": property, "disabled": 0},
 			pluck="name"):
 		free = free_to_sell(property, room_type, check_in_date, check_out_date,
-		                    ready_now=cint(ready_now))
+		                    ready_now=cint(ready_now), for_contract=contract)
 		# a guest taking a room now needs one: a whole villa with no rooms of
 		# its own can be booked, but has none to hand over
 		if cint(ready_now) and uses_member_rooms(property, room_type):
@@ -11507,7 +11516,8 @@ def verify_cashier_pin(property: str, pin: str, always: int = 0):
 
 def _block_prices(property: str, check_in_date: str, check_out_date: str,
                   blocks, contract: str | None = None,
-                  contract_meal: str | None = None, strict: bool = False) -> dict:
+                  contract_meal: str | None = None, strict: bool = False,
+                  extras=None) -> dict:
 	"""What a room block costs: per room type, its rooms per night × the
 	night's rate (the group rate when set, else the rate-card price for 2
 	adults, room only) plus room tax. The same numbers drive the booking
@@ -11515,7 +11525,8 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 
 	With a `contract` the rooms cost what its rate table says for two guests,
 	and its meal is a row of its own. A night it has no price for counts as 0
-	and is named in `missing`, or refused when `strict`."""
+	and is named in `missing`, or refused when `strict`. `extras` are the
+	group's rows of the table's extras, counted like the rooms."""
 	from kamra.ledger import calc_digits
 	digits = calc_digits(property)
 	from decimal import Decimal
@@ -11529,6 +11540,7 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 	meal = meal_row(contract, contract_meal) if contract else None
 	if strict and contract_meal and not meal:
 		frappe.throw(_("{0} is not a meal of the group rate table.").format(contract_meal))
+	party = party_nights = 0
 	meals, missing = {"guests": 0, "before_tax": 0.0, "tax": 0.0}, None
 	for b in blocks or []:
 		rt = resolve_room_type(property, b.get("room_type"))
@@ -11540,6 +11552,8 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 		rate = flt(b.get("block_rate"))
 		rt_doc = frappe.get_cached_doc("Room Type", rt)
 		sleeps = min(2, cint(rt_doc.adults_capacity) or 2)
+		party += sleeps * max(counts.values())
+		party_nights += sleeps * sum(counts.values())
 		try:
 			q = quote(property, rt, check_in_date, check_out_date, sleeps, 0,
 			          agreed_rate=rate, meal_plan=meal.meal_plan if meal else None,
@@ -11590,7 +11604,18 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 		levy += row_levy
 	before += meals["before_tax"]
 	tax += meals["tax"]
-	return {"rows": rows, "nights": len(nights), "missing": missing,
+	extra_lines = []
+	if contract and extras:
+		from kamra.group_contracts import price_extras
+		extra_lines = price_extras(
+			property, extras, guests=party, guest_nights=party_nights,
+			rooms=sum(r["rooms"] for r in rows),
+			room_nights=sum(r["room_nights"] for r in rows), nights=len(nights))
+		before += sum(x["before_tax"] for x in extra_lines)
+		tax += sum(x["tax"] for x in extra_lines)
+	return {"extras": [{**x, **{f: round(x[f], digits) for f in ("before_tax", "tax", "total")}}
+	                   for x in extra_lines],
+	        "rows": rows, "nights": len(nights), "missing": missing,
 	        "meal": {"label": meal.label, "guests": meals["guests"],
 	                 "before_tax": round(meals["before_tax"], digits),
 	                 "total": round(meals["before_tax"] + meals["tax"], digits)} if meal else None,
@@ -11603,15 +11628,24 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 @require_perm("Group Booking", "manage_group")
 def group_price_preview(property: str, check_in_date: str, check_out_date: str,
                         blocks, contract: str | None = None,
-                        contract_meal: str | None = None):
-	"""The price of a block before it is booked (New group booking)."""
+                        contract_meal: str | None = None, contract_extras=None):
+	"""The price of a block before it is booked (New group booking).
+	`contract_extras` as set_group_extras takes them."""
 	from kamra.crs import assert_property_access
 	assert_property_access(property)
 	blocks = frappe.parse_json(blocks) if isinstance(blocks, str) else blocks
 	if contract and frappe.db.get_value("Group Contract", contract, "property") != property:
 		frappe.throw(_("The group rate table belongs to another property."), frappe.PermissionError)
+	extras = []
+	if contract and contract_extras:
+		from kamra.group_contracts import extra_rows
+		listed = {x.experience: x for x in frappe.get_cached_doc("Group Contract", contract).extras}
+		extras = [{**x, "charge_by": listed[x["experience"]].charge_by,
+		           "price": listed[x["experience"]].price}
+		          for x in extra_rows(contract_extras) if x["experience"] in listed]
 	return {**_block_prices(property, check_in_date, check_out_date, blocks,
-	                        contract=contract or None, contract_meal=contract_meal),
+	                        contract=contract or None, contract_meal=contract_meal,
+	                        extras=extras),
 	        "can_set_rate": _can_set_rate()}
 
 
@@ -11631,7 +11665,8 @@ def group_quotation(group_booking: str):
 	prices = _block_prices(gb.property, str(gb.check_in_date), str(gb.check_out_date), [
 		{"room_type": b.room_type, "rooms_blocked": b.rooms_blocked,
 		 "block_rate": b.block_rate, "nightly_counts": b.get("nightly_counts")}
-		for b in gb.blocks], contract=gb.get("contract"), contract_meal=gb.get("contract_meal"))
+		for b in gb.blocks], contract=gb.get("contract"), contract_meal=gb.get("contract_meal"),
+		extras=gb.get("extras"))
 	contact = None
 	if gb.get("master_reservation"):
 		contact = frappe.db.get_value("Reservation", gb.master_reservation, "guest_name")
@@ -11661,11 +11696,12 @@ def group_quotation(group_booking: str):
 	}
 
 
-def _group_money(gb, prices: dict, rooming: list) -> dict:
+def _group_money(gb, prices: dict, rooming: list, extras: list | None = None) -> dict:
 	"""The group's room money: what the block is worth, what the named
 	rooms are booked at, the advance on the group bill, everything paid so
 	far on the group's bills, and what is still to pay - the open balances
-	on those bills, plus the booked room nights not charged yet."""
+	on those bills, plus the booked room nights and the rate table's extras not
+	charged yet."""
 	live = [r for r in rooming if r.status in ("Confirmed", "Checked In", "Checked Out")]
 	booked = sum(flt(r.amount_after_tax) for r in live)
 	group_folios = frappe.get_all(
@@ -11692,12 +11728,14 @@ def _group_money(gb, prices: dict, rooming: list) -> dict:
 		   WHERE parent IN %(f)s AND payment_kind = 'Advance'""",
 		{"f": [f.name for f in group_folios] or [""]})[0][0])
 	paid = sum(flt(f.payments_total) for f in group_folios + member_folios)
+	unbilled = sum(x["total"] * max(0, x["charged_qty"] - x["posted_qty"]) / x["charged_qty"]
+	               for x in extras or [] if x["charged_qty"])
 	from kamra.ledger import calc_digits
 	digits = calc_digits(gb.property)
 	return {"block_value": prices["total"], "booked": round(booked, digits),
 	        "deposits": round(deposits, digits), "paid": round(paid, digits),
 	        "deposit_due": flt(gb.get("deposit_due")),
-	        "due": round(max(0.0, open_balances + max(0.0, booked - posted)), digits)}
+	        "due": round(max(0.0, open_balances + max(0.0, booked - posted) + unbilled), digits)}
 
 
 def _group_attrition(gb, prices: dict) -> dict:
@@ -11712,7 +11750,7 @@ def _group_attrition(gb, prices: dict) -> dict:
 	picked = max(0, blocked - held)
 	allowed = flt(gb.get("attrition_pct"))
 	short = max(0.0, blocked * (1 - allowed / 100) - picked)
-	per_rn = prices["total"] / blocked if blocked else 0
+	per_rn = (prices["total"] - sum(x["total"] for x in prices["extras"])) / blocked if blocked else 0
 	days = (effective_cutoff(gb.cutoff_date, gb.check_in_date) - getdate(nowdate())).days
 	pct = round(picked / blocked * 100, 1) if blocked else 100.0
 	return {"blocked_room_nights": blocked, "picked_room_nights": picked,
@@ -11752,7 +11790,8 @@ def group_detail(group_booking: str):
 	prices = _block_prices(gb.property, str(gb.check_in_date), str(gb.check_out_date), [
 		{"room_type": b.room_type, "rooms_blocked": b.rooms_blocked,
 		 "block_rate": b.block_rate, "nightly_counts": b.get("nightly_counts")}
-		for b in gb.blocks], contract=gb.get("contract"), contract_meal=gb.get("contract_meal"))
+		for b in gb.blocks], contract=gb.get("contract"), contract_meal=gb.get("contract_meal"),
+		extras=gb.get("extras"))
 	rooming = frappe.get_all(
 		"Reservation",
 		filters={"group_booking": gb.name},
@@ -11760,7 +11799,9 @@ def group_detail(group_booking: str):
 		        "check_in_date", "check_out_date", "pays_own_charges", "amount_after_tax",
 		        "adults", "group_contract", "contract_use"],
 		order_by="creation asc")
-	from kamra.group_contracts import free_places
+	from kamra.group_contracts import booked_counts, free_places, price_extras
+	extras = price_extras(gb.property, gb.get("extras"), **booked_counts(gb.name)) \
+		if gb.get("contract") else []
 	numbers = dict(frappe.get_all(
 		"Room", filters={"name": ("in", [r.room for r in rooming if r.room])},
 		fields=["name", "room_number"], as_list=True)) if rooming else {}
@@ -11826,6 +11867,7 @@ def group_detail(group_booking: str):
 				"Group Contract", gb.contract, "contract_name"),
 			"contract_meal": gb.get("contract_meal"),
 			"free_places": free_places(gb.name, gb.contract) if gb.get("contract") else None,
+			"extras": extras,
 			"contract_missing": prices.get("missing"),
 			"in_house": sum(1 for r in rooming if r.status == "Checked In"),
 			"check_in_date": str(gb.check_in_date),
@@ -11840,7 +11882,7 @@ def group_detail(group_booking: str):
 			"deposit_due": flt(gb.get("deposit_due")),
 		},
 		"pickup": pickup,
-		"money": _group_money(gb, prices, rooming),
+		"money": _group_money(gb, prices, rooming, extras),
 		"attrition": _group_attrition(gb, prices),
 		"room_types": [{"name": k, "room_type_name": v} for k, v in type_names.items()],
 		"can_set_rate": _can_set_rate(),
@@ -12061,6 +12103,8 @@ def group_amend_dates(group_booking: str, check_in_date: str,
 			         for i, d in enumerate(new_nights)}
 			b.nightly_counts = _json.dumps(moved)
 			b.rooms_blocked = max(moved.values())
+	if gb.get("contract") and gb.cutoff_date and getdate(gb.cutoff_date) == old_ci:
+		gb.cutoff_date = str(new_ci)  # held until arrival, whenever that is
 	gb.check_in_date, gb.check_out_date = str(new_ci), str(new_co)
 	gb.save()
 	if gb.status == "Confirmed" and not gb.get("released_on") \

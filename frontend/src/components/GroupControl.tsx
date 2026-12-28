@@ -17,7 +17,8 @@ import { CardNetworkPicker } from "./CardNetworkPicker"
 import { cardProblem, isCard } from "../lib/cardNetwork"
 import { changeGroupMode, groupPaymentDetails, type GroupPayment } from "../lib/groupPayment"
 import { isCash } from "../lib/splitPayment"
-import { getGroupContracts, type GroupContract } from "../lib/groupContracts"
+import { chosenPayload, getGroupContracts, type ChosenExtras, type GroupContract, type GroupExtra } from "../lib/groupContracts"
+import GroupExtrasPicker from "./GroupExtrasPicker"
 
 /** One group, in the order the desk works it. A "What to do next" box
  *  follows the group's stage (quotation, before arrival, arrival day, in
@@ -77,6 +78,7 @@ interface Detail {
     contract_meal: string | null
     free_places: { every: number; guests: number; earned: number; given: number } | null
     contract_missing: string | null
+    extras: GroupExtra[]
     in_house: number
     /** rooms the group has: the block, or its bookings where there is none */
     rooms_total: number
@@ -131,6 +133,9 @@ type Tab = "guests" | "rooms" | "bill"
 type Stage = "quote" | "before" | "arrival" | "inhouse" | "settle" | "done" | "cancelled"
 
 /** "6 done, 2 skipped: No room assigned; …" */
+const savedExtras = (extras: GroupExtra[]): ChosenExtras =>
+  Object.fromEntries(extras.map((x) => [x.experience, x.quantity ? String(x.quantity) : ""]))
+
 function summarize(results: RoomResult[], doneLabel: string): string {
   const failed = results.filter((r) => r.error || r.skipped)
   const done = results.length - failed.length - results.filter((r) => r.unchanged).length
@@ -216,6 +221,7 @@ export default function GroupControl({
   const namesDirty = useRef(false)
   const [tables, setTables] = useState<GroupContract[]>([])
   const [table, setTable] = useState({ contract: "", meal: "" })
+  const [chosen, setChosen] = useState<ChosenExtras>({})
   useEffect(() => {
     getGroupContracts().then((r) => setTables(r.contracts)).catch(() => {})
   }, [])
@@ -241,6 +247,7 @@ export default function GroupControl({
         )
         setCutoff(r.group.cutoff_date ?? "")
         setTable({ contract: r.group.contract ?? "", meal: r.group.contract_meal ?? "" })
+        setChosen(savedExtras(r.group.extras))
         setTerms({
           attrition_pct: r.group.attrition_pct ? String(r.group.attrition_pct) : "",
           deposit_due: r.group.deposit_due ? String(r.group.deposit_due) : "",
@@ -310,6 +317,11 @@ export default function GroupControl({
     )
 
   const g = d.group
+  // what the table offers, and what the group already has from it
+  const offeredExtras = [
+    ...(tables.find((c) => c.name === g.contract)?.extras ?? []).filter((x) => !g.extras.some((y) => y.experience === x.experience)),
+    ...g.extras,
+  ].sort((x, y) => (x.label ?? "").localeCompare(y.label ?? ""))
   const list = d.rooming_list
   const active = (r: Guest) => r.status === "Confirmed" || r.status === "Checked In"
   // every room with a guest, including those who have already checked out
@@ -907,6 +919,33 @@ export default function GroupControl({
                     </button>
                   )}
                 </p>
+              )}
+            </div>
+          )}
+          {offeredExtras.length > 0 && (
+            <div>
+              <h3 className={sectionTitle}>{translate("Agreed extras")}</h3>
+              <GroupExtrasPicker offered={offeredExtras} chosen={chosen} disabled={busy} onChange={setChosen}
+                billed={g.extras.filter((x) => x.posted_qty > 0).map((x) => x.experience)} />
+              {g.extras.length > 0 && (
+                <p className="mt-1 text-xs text-zinc-500">
+                  {g.extras.map((x) => `${x.label} × ${x.charged_qty} = ${inr(x.total)}${x.posted_qty > 0 ? ` (${translate("on the bill")})` : ""}`).join(" · ")}
+                </p>
+              )}
+              <div className="mt-2 flex flex-wrap gap-2">
+                {JSON.stringify(chosenPayload(chosen, offeredExtras)) !== JSON.stringify(chosenPayload(savedExtras(g.extras), offeredExtras)) ? (
+                  <Button disabled={busy} onClick={() => act(() => call("kamra.group_contracts.set_group_extras", {
+                    group_booking: name, extras: chosenPayload(chosen, offeredExtras),
+                  }))}>{translate("Save extras")}</Button>
+                ) : g.extras.some((x) => x.charged_qty > x.posted_qty) && namedCount > 0 && (
+                  <Button variant="outline" disabled={busy} onClick={() => act(async () => {
+                    await call("kamra.group_contracts.bill_group_extras", { group_booking: name })
+                    setNotice(translate("The extras are on the group bill."))
+                  })}>{translate("Put on the group bill now")}</Button>
+                )}
+              </div>
+              {g.extras.some((x) => x.charged_qty > x.posted_qty) && namedCount > 0 && (
+                <p className="mt-1 text-xs text-zinc-500">{translate("Otherwise they go on the group bill on the last night.")}</p>
               )}
             </div>
           )}

@@ -509,9 +509,25 @@ closed dates don't apply, and a night without a price is refused rather than
 sold at the normal price. The free singles are set when you book; if the guest
 list changes, **Correct it** on the group's **Rooms** tab sets them again.
 
-Changing a table doesn't change rooms already booked. The allotment and the
-cancellation terms are a note for the desk: Kamra doesn't hold rooms or charge
-fees from them.
+**Agreed extras** are extras from your own list at the operator's price, such
+as porterage per guest or coach parking per night. Tick the ones a group takes
+when you book it or on its **Rooms** tab, and type how many if it isn't
+everyone. They go on the group bill on the last night, or earlier with **Put on
+the group bill now**. Free places pay no extras.
+
+**Rooms kept for them** is the operator's allotment: how many rooms a night, in
+which period, and how many days before the night the unused ones are released.
+Kamra keeps them off the desk, the booking page and the channels, less what the
+operator has booked, starting with the cheapest rooms. On the release day they
+are on sale again without anyone doing anything. When fewer rooms are left than
+the operator's smallest group, they are sold at once. New groups on the table
+book against the kept rooms.
+
+A booked group's own rooms are not released with the allotment: they stay until
+arrival, unless you set an earlier hold date on the group.
+
+Changing a table doesn't change rooms already booked. The cancellation terms are
+a note for the desk: Kamra doesn't charge fees from them.
 
 ## Run the group
 

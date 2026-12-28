@@ -13,7 +13,8 @@ import { cur, fmtAmount } from "../lib/money"
 import { freeCounts, type RoomSales } from "../lib/roomsToSell"
 import { useT } from "../lib/i18n"
 import { Button } from "./ui/button"
-import { getGroupContracts, tableFor, type GroupContract } from "../lib/groupContracts"
+import { chosenPayload, getGroupContracts, tableFor, type ChosenExtras, type GroupContract, type GroupExtra } from "../lib/groupContracts"
+import GroupExtrasPicker from "./GroupExtrasPicker"
 import PhoneInput from "./PhoneInput"
 
 /** New group booking (corporate, wedding, event), in the order the desk
@@ -49,6 +50,7 @@ const ROOM_USES: { value: RoomUse; adults: number }[] = [
 interface Prices {
   /** the agreed meal of the group's rate table */
   meal?: { label: string; guests: number; before_tax: number; total: number } | null
+  extras?: GroupExtra[]
   rows: { room_type: string; room_type_name: string; rooms: number; room_nights: number;
           group_rate: boolean; rate: number; before_tax: number; tax: number; levy: number; total: number }[]
   nights: number
@@ -161,6 +163,7 @@ export default function GroupBookingDialog(props: {
   // the rate table the desk chose; null = the company's own
   const [tableChoice, setTableChoice] = useState<string | null>(null)
   const [meal, setMeal] = useState("")
+  const [chosen, setChosen] = useState<ChosenExtras>({})
   const [priceError, setPriceError] = useState<string | null>(null)
   const [contract, setContract] = useState({ deposit_due: "", attrition_pct: "", quotation_only: false })
   // the less common choices (group rate, rooms per night, deposit, shortfall) stay folded away
@@ -182,6 +185,7 @@ export default function GroupBookingDialog(props: {
   const table = offered.find((c) => c.name === tableChoice)
     ?? (tableChoice === "" ? undefined : tableFor(offered, company, g.check_in_date, g.check_out_date))
   const tableMeal = table?.meals.some((m) => m.label === meal) ? meal : ""
+  const extras = chosenPayload(chosen, table?.extras ?? [])
 
   // the group's nights, for rooms per night and each guest's own dates
   const nights: string[] = []
@@ -200,7 +204,7 @@ export default function GroupBookingDialog(props: {
       block_rate: table ? 0 : Number(b.rate) || 0,
       nightly_counts: perNight(b) ? Object.fromEntries(nights.map((d) => [d, b.nightly?.[d] ?? 0])) : undefined,
     }))
-  const blockKey = JSON.stringify([blockPayload, g.check_in_date, g.check_out_date, table?.name, tableMeal])
+  const blockKey = JSON.stringify([blockPayload, g.check_in_date, g.check_out_date, table?.name, tableMeal, extras])
 
   // what the block costs, priced by the server as the quotation will be
   useEffect(() => {
@@ -213,6 +217,7 @@ export default function GroupBookingDialog(props: {
         blocks: blockPayload,
         contract: table?.name,
         contract_meal: tableMeal || undefined,
+        contract_extras: extras.length ? extras : undefined,
       }).then((p) => {
         setPrices(p)
         setPriceError(p.missing ?? null)
@@ -235,13 +240,14 @@ export default function GroupBookingDialog(props: {
       property: getCurrentProperty(),
       check_in_date: g.check_in_date,
       check_out_date: g.check_out_date,
+      contract: table?.name,
     })
       .then((sales) => live && setFree(freeCounts(sales)))
       .catch(() => {})
     return () => {
       live = false
     }
-  }, [g.check_in_date, g.check_out_date])
+  }, [g.check_in_date, g.check_out_date, table?.name])
 
   const typeName = (rt: string) =>
     options?.room_types.find((x) => x.name === rt)?.room_type_name ?? rt
@@ -417,6 +423,7 @@ export default function GroupBookingDialog(props: {
         company: byMain ? undefined : g.company,
         contract: table?.name ?? "",
         contract_meal: tableMeal || undefined,
+        contract_extras: extras.length ? extras : undefined,
         ...(byMain ? { master_index: Math.max(0, masterIndex), master_pays: pays } : {}),
       })
       setResult(out)
@@ -566,6 +573,12 @@ export default function GroupBookingDialog(props: {
                   </select>
                 </label>
               ) : <div />)}
+              {table && table.extras.length > 0 && (
+                <fieldset className="sm:col-span-2">
+                  <legend className="mb-1 text-sm font-medium text-zinc-600">{t("Agreed extras")}</legend>
+                  <GroupExtrasPicker offered={table.extras} chosen={chosen} onChange={setChosen} />
+                </fieldset>
+              )}
               <label className="block">
                 <span className="mb-1 block text-sm font-medium text-zinc-600">{byMain ? t("Main guest") : t("Contact name")}</span>
                 <input className={inputCls} value={g.guest_name} onChange={(e) => setG({ ...g, guest_name: e.target.value })} />
@@ -663,7 +676,7 @@ export default function GroupBookingDialog(props: {
                 {prices && (
                   <span className="block font-medium text-zinc-900">
                     {t("Rooms total {v0} (before tax {v1} + tax {v2})", {
-                      v0: money(prices.total), v1: money(prices.before_tax), v2: money(prices.tax),
+                      v0: money(prices.total), v1: money(prices.before_tax), v2: money(prices.total - prices.before_tax),
                     })}
                   </span>
                 )}
@@ -820,8 +833,14 @@ export default function GroupBookingDialog(props: {
                         <td className="py-1 text-right">{money(prices.meal.total)}</td>
                       </tr>
                     )}
+                    {prices.extras?.map((x) => (
+                      <tr key={x.experience} className="border-t border-zinc-100">
+                        <td colSpan={3} className="py-1 pr-2">{x.label} × {x.charged_qty}</td>
+                        <td className="py-1 text-right">{money(x.total)}</td>
+                      </tr>
+                    ))}
                     <tr className="border-t border-zinc-200 font-semibold">
-                      <td colSpan={3} className="py-1 pr-2 text-right">{t("Rooms total (with tax)")}</td>
+                      <td colSpan={3} className="py-1 pr-2 text-right">{t(prices.extras?.length ? "Total (with tax)" : "Rooms total (with tax)")}</td>
                       <td className="py-1 text-right">{money(prices.total)}</td>
                     </tr>
                   </tbody>

@@ -112,7 +112,8 @@ def occupancy_forecast(property: str, date: str, days: int = FORECAST_DAYS) -> l
 
 
 def _held_by_night(property: str, start, end) -> dict[str, int]:
-	"""Group block rooms not yet picked up, per night, every room type: the
+	"""Group block rooms not yet picked up and rooms kept for tour operators,
+	per night, every room type: the
 	same holds group_blocks keeps off sale (released and past-cutoff blocks
 	no longer count)."""
 	from kamra.group_blocks import _holding_groups, _unpicked
@@ -127,6 +128,11 @@ def _held_by_night(property: str, start, end) -> dict[str, int]:
 		while d < co:
 			out[str(d)] = out.get(str(d), 0) + held
 			d = getdate(add_days(d, 1))
+	from kamra.allotments import held as allotted
+	nights = [add_days(start, i) for i in range((getdate(end) - getdate(start)).days)]
+	for by_night in allotted(property, nights).values():
+		for night, n in by_night.items():
+			out[night] = out.get(night, 0) + n
 	return out
 
 

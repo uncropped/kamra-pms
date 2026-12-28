@@ -6,18 +6,18 @@ from frappe.model.document import Document
 
 class GroupBooking(Document):
 	def before_insert(self):
-		# a block always has a release date: unpicked rooms go back on sale
-		# at the cutoff (kamra.group_blocks), 7 days before arrival unless
-		# the group negotiated otherwise
-		if not self.cutoff_date and self.check_in_date:
-			from kamra.group_blocks import default_cutoff
-			self.cutoff_date = default_cutoff(self.check_in_date)
 		# the company's agreed prices, unless the group has rates of its own
 		if not self.get("contract") and not self.flags.no_contract \
 				and not any(float(b.block_rate or 0) > 0 for b in self.blocks):
 			from kamra.group_contracts import contract_for
 			self.contract = contract_for(
 				self.property, self.company, self.check_in_date, self.check_out_date)
+		# a block always has a release date: unpicked rooms go back on sale
+		# at the cutoff (kamra.group_blocks), 7 days before arrival unless
+		# the group negotiated otherwise; at arrival on a rate table
+		if not self.cutoff_date and self.check_in_date:
+			from kamra.group_blocks import default_cutoff
+			self.cutoff_date = default_cutoff(self.check_in_date, self.get("contract"))
 
 	def validate(self):
 		from kamra.group_contracts import check_group
