@@ -86,15 +86,20 @@ def _plan_night_rate(property: str, room_type: str, rate_plan: str | None, d,
                      adults: int | None = None) -> Decimal | None:
 	"""The pricing engine's room total for one night from `d`, on `rate_plan`
 	(None: the room type's base price), for `adults` (default the type's base
-	occupancy, or 2), to 2 decimals. None when the night cannot be quoted or
-	is not worth more than 0."""
+	occupancy, or 2), to 2 decimals. Where the property's prices include tax,
+	the tax is in it: the channel shows the price as sent, and the total that
+	comes back is read as tax included (channel_manager.lock_channel_rates).
+	None when the night cannot be quoted or is not worth more than 0."""
 	from kamra.pricing import quote
 	adults = adults or frappe.db.get_value("Room Type", room_type, "base_occupancy") or 2
 	try:
 		q = quote(property, room_type, str(d), str(add_days(d, 1)), adults=int(adults),
 		          children=0, rate_plan=rate_plan or None, check_restrictions=False,
 		          booking_window=False)
-		total = Decimal(str(q["room_total"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+		total = Decimal(str(q["room_total"]))
+		if q["tax_included"]:
+			total *= 1 + Decimal(str(q["nightly"][0]["gst_rate"] or 0)) / 100
+		total = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 	except Exception:
 		return None
 	return total if total > 0 else None

@@ -306,6 +306,50 @@ class ChannexAriCellsTestCase(_AriFixture, IntegrationTestCase):
 		self.assertEqual(cells["rp-twin-bb"][day(3)]["rate"], Decimal("120.00"))
 		self.assertEqual(sorted(cells), ["rp-double-bar", "rp-double-bb", "rp-twin-bar", "rp-twin-bb"])
 
+	def swiss(self):
+		"""The property sells in Switzerland: prices with the 3.8% room tax inside."""
+		prop = frappe.get_doc("Property", self.property)
+		prop.update({"country": "Switzerland", "currency": "CHF", "rates_include_tax": 1})
+		prop.save(ignore_permissions=True)
+		frappe.db.set_value("Room Type", self.double, "base_price", 217)
+		frappe.clear_cache()
+
+	def test_a_price_that_includes_tax_goes_out_with_the_tax(self):
+		from kamra import channel_ari
+		self.swiss()
+		plan = frappe.get_doc({"doctype": "Rate Plan", "property": self.property,
+			"rate_plan_name": "Non-refundable", "code": "NRF" + frappe.generate_hash(length=5),
+			"modifier_type": "Percent", "modifier_value": -5}).insert(ignore_permissions=True).name
+		cells = channel_ari.restriction_cells(self.conn, day(1), day(3))
+		self.assertEqual({str(v["rate"]) for v in cells["rp-double-bar"].values()}, {"217.00"})
+		self.assertEqual(channel_ari._plan_night_rate(self.property, self.double, plan, day(1)), Decimal("206.15"))
+		# prices without tax inside go out as they are entered, as before
+		frappe.db.set_value("Property", self.property, "rates_include_tax", 0)
+		frappe.clear_cache()
+		self.assertEqual(channel_ari._plan_night_rate(self.property, self.double, None, day(1)), Decimal("217.00"))
+
+	def test_every_whole_price_with_tax_comes_out_to_the_cent(self):
+		from kamra import channel_ari
+		self.swiss()
+		for price in (140, 209, 217, 333.35, 397, 555, 823.25):
+			frappe.db.set_value("Room Type", self.double, "base_price", price)
+			frappe.clear_cache()
+			self.assertEqual(channel_ari._plan_night_rate(self.property, self.double, None, day(1)),
+			                 Decimal(str(price)).quantize(Decimal("0.01")))
+
+	def test_the_price_sent_is_the_price_a_booking_bills(self):
+		from kamra import channel_ari
+		from kamra.channel_manager import _apply_event
+		self.swiss()
+		sent = channel_ari._plan_night_rate(self.property, self.double, None, day(5))
+		out = _apply_event(self.conn, {"event": "book", "booking_id": "CX-VAT", "ota_ref": "CX-VAT",
+			"channel": "Booking.com", "room_type_external_id": "rt-double", "check_in": day(5),
+			"check_out": day(6), "adults": 2, "guest_name": "Ari Prueba", "currency": "CHF",
+			"total": float(sent), "nightly": [{"date": day(5), "amount": float(sent)}]})
+		night = frappe.get_doc("Reservation", out["reservation"]).night_rates[0]
+		self.assertEqual(float(night.gst_rate), 3.8)
+		self.assertAlmostEqual(night.rate * 1.038, 217, places=2)
+
 	def test_a_day_without_a_price_stops_sale_and_sends_no_rate(self):
 		from kamra import channel_ari
 		with patch("kamra.pricing.quote", side_effect=frappe.ValidationError("closed")):
