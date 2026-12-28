@@ -235,6 +235,40 @@ class TestSwissPack(SwissTestCase):
 		row = frappe._dict(visit_limit=2, limit_per="Month", limited_facility=self.spa_room)
 		self.assertEqual(rec.visits_left(sold["name"], row, TODAY, 5, frappe.utils.add_months(TODAY, 1)), 2)
 
+	def test_a_family_plan_gives_each_person_their_own_monthly_visits(self):
+		rec = self.spa()
+		child = rec.register_customer(PROP, "UT Family Child")["name"]
+		def visits(per):
+			plan = rec.save_plan(PROP, f"Familien-Abo {per}", "Month", 500, 1, members_allowed=2,
+			                     visit_limit_per=per, limit_per="Month", limited_facility=self.spa_room)["name"]
+			sold = rec.sell_membership(self.guest_, plan, members=[child])["name"]
+			modes = [rec.check_in(self.spa_room, customer=c)["payment_mode"] for c in (self.guest_, child, child)]
+			left = [next(m for m in rec._memberships(c) if m["name"] == sold)["visits_left"]
+			        for c in (self.guest_, child)]
+			frappe.db.set_value("Recreation Membership", sold, "status", "Cancelled")
+			return modes, left
+		self.assertEqual(visits("Each person"), (["Membership", "Membership", "Cash"], [0, 0]))
+		self.assertEqual(visits("Whole family"), (["Membership", "Cash", "Cash"], [0, 0]))
+
+	def test_a_tour_costs_its_list_price_with_the_tax_inside(self):
+		from frappe.utils import add_to_date, now_datetime
+
+		from kamra import experiences
+		tour = frappe.get_doc({
+			"doctype": "Experience", "property": PROP, "experience_name": "UT Schneeschuhtour", "category": "Tour",
+			"price": 54.05, "gst_rate": 8.1, "posts_as": "Charge", "cancel_hours": 24, "no_show_fee_percent": 100,
+			"capacity_default": 9}).insert(ignore_permissions=True).name
+		session = experiences.save_session(PROP, tour, str(add_to_date(now_datetime(), days=3)))["sessions"][0]
+		out = experiences.book(session, adults=2, who="UT Walk-in", pay_now=1)
+		self.assertEqual((out["amount"], out["tax"]), (100.0, 8.1))
+		res = self.stay(1, post=False, status="Checked In", room=make_room(PROP, self.rt, "204"))
+		booking = experiences.book(session, adults=2, reservation=res.name)
+		self.assertEqual((booking["amount"], booking["tax"]), (100.0, 8.1))
+		experiences.check_in(booking["name"])
+		line = frappe.get_all("Folio Charge", filters={"charge_type": "Misc", "reservation": res.name},
+		                      fields=["amount", "gst_rate", "total"])
+		self.assertEqual([(r.amount, r.gst_rate, round(r.total, 2)) for r in line], [(100.0, 8.1, 108.1)])
+
 	def test_desk_sales_reach_the_books_once(self):
 		from kamra import books
 		from kamra.accounting import export_invoices
