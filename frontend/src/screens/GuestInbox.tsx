@@ -77,11 +77,28 @@ export default function GuestInbox() {
   const [tab, setTab] = useState<"messages" | "reviews">("messages")
   const [support, setSupport] = useState<Support[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [round, setRound] = useState(0)
+
+  // The channel sends new ones by itself; this reads older or lost ones.
+  async function check() {
+    setChecking(true)
+    setError(null)
+    try {
+      await call("kamra.guest_inbox.check_inbox", { property })
+      await new Promise((done) => setTimeout(done, 5000)) // read in the background
+      setRound((n) => n + 1)
+    } catch (e) {
+      setError(serverError(e))
+    } finally {
+      setChecking(false)
+    }
+  }
 
   useEffect(() => {
     call<Support[]>("kamra.guest_inbox.inbox_support", { property }).then(setSupport)
       .catch((e) => setError(serverError(e)))
-  }, [property])
+  }, [property, round])
 
   return (
     <div className="space-y-4">
@@ -93,6 +110,9 @@ export default function GuestInbox() {
         <p className="text-sm text-zinc-500">
           {t("Guest messages and reviews from the booking channels and your email inbox. Replies go back the way the guest wrote.")}
         </p>
+        {support.some((s) => s.active && (s.reviews || s.messages)) && (
+          <Button variant="outline" className="ml-auto" disabled={checking} onClick={() => { void check() }}>{t("Refresh")}</Button>
+        )}
       </header>
 
       <ul className="space-y-1 text-xs">
@@ -116,7 +136,7 @@ export default function GuestInbox() {
         ))}
       </div>
       {error && <p className="text-xs text-rose-600">{t(error)}</p>}
-      {tab === "messages" ? <Messages property={property} /> : <Reviews property={property} />}
+      {tab === "messages" ? <Messages key={round} property={property} /> : <Reviews key={round} property={property} />}
     </div>
   )
 }

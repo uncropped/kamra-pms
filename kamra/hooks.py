@@ -72,8 +72,6 @@ scheduler_events = {
 			"kamra.no_show.release_non_guaranteed_arrivals",
 			# iCal calendars from Airbnb, Vrbo, Booking.com (kamra.ical)
 			"kamra.ical.sync_all",
-			# guest reviews and channel messages (#537), in case a webhook was lost
-			"kamra.guest_inbox.pull_all_inbox",
 			# Marketplace integration requests that didn't reach the hub yet,
 			# and the votes and status of those that did
 			"kamra.marketplace.sync_requests",

@@ -5,7 +5,7 @@ outline: 2
 # REST API reference
 
 Every endpoint below is a whitelisted function - the same governed layer
-the UI and the AI use. **748 endpoints**, generated from the source
+the UI and the AI use. **749 endpoints**, generated from the source
 (`docs-site/gen_api.py`), so this page always matches the code.
 
 ## Calling convention
@@ -7532,6 +7532,17 @@ Where a booking this connection made stands.
 Per channel-manager connection: whether its reviews and messages reach
 Kamra, and the last error reading them (a 403 from Channex means the
 Messages & Reviews app is not on the property).
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+
+### `kamra.guest_inbox.check_inbox`
+
+**POST** · permission: `OTA Message: write` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Kamra Agent`
+
+Staff ask for a read now: the reviews from before the webhook was set
+up, or one that was lost. Nothing runs this on a schedule.
 
 | Param | Required | Default |
 | --- | --- | --- |
