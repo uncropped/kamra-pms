@@ -6,8 +6,9 @@ Agoda, Expedia, Airbnb and more. The hotel brings its own Channex
 account; api_key is a Channex user API key, external_property_id the
 Channex property id, and mappings carry Channex room_type/rate_plan ids.
 
-Webhook: register a Channex webhook (events: booking, message, review,
-updated_review; reviews and messages come no other way) pointing at
+Webhooks: register one for `booking`, and one for
+`message;review;updated_review` with send_data on (reviews and messages are
+never polled). Both point at
 /api/method/kamra.channel_manager.webhook?connection=<name>; put the
 same secret on both sides. It only names the revision (booking_id,
 revision_id), so bookings are read from the revision feed and
