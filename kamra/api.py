@@ -3138,7 +3138,7 @@ _UNCORRECTABLE = ("Room", "Room Levy", "Rate Adjustment", "Allowance",
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Finance", "Front Desk", "Kamra Agent")
+@require_perm("Folio", "bill")
 def correct_folio_charge(folio: str, charge_row: str, reason: str = "",
                          amount: float | None = None,
                          gst_rate: float | None = None,
@@ -4267,7 +4267,7 @@ def _cap_discount_to_open_balance(doc, lines: list[dict]) -> list[dict]:
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Finance", "Front Desk", "Kamra Agent")
+@require_perm("Folio", "bill")
 def post_discount(folio: str, value: float = 0, kind: str = "Percent",
                   basis: str = "Stay", reason: str = "",
                   reason_code: str | None = None, pin: str | None = None,
@@ -11648,7 +11648,7 @@ BULK_MAX = 100
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Front Desk", "Night Auditor", "Kamra Agent")
+@require_perm("Reservation", "check_in_out")
 def bulk_stays(action: str, reservations, reason: str = "Guest request"):
 	"""Check in, check out or cancel several stays at once (a group, a busy
 	morning). Each stay goes through the same call as one at a time -

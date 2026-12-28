@@ -336,7 +336,6 @@ Every recipe line needs a quantity above zero.,يحتاج كل سطر في ال�
 {0} belongs to another property.,{0} يتبع منشأة أخرى.
 "Only deliveries, stock takes, wastage and production batches can be cancelled.",يمكن إلغاء عمليات الاستلام والجرد والهدر ودفعات الإنتاج فقط.
 A stock entry cannot be dated before {0}.,لا يمكن تأريخ قيد المخزون قبل {0}.
-
 Room {0} is not in this hotel.,الغرفة {0} ليست في هذا الفندق.
 A ticket can only be linked to one in the same hotel.,لا يمكن ربط التذكرة إلا بتذكرة في نفس الفندق.
 This hotel does not sell day-use stays. Book at least one night.,هذا الفندق لا يبيع إقامات الاستخدام النهاري. احجز ليلة واحدة على الأقل.
@@ -356,3 +355,9 @@ We miss you at {0},اشتقنا إليك في {0}
 "It has been a while since your last visit to {0}. You are one of our returning guests, and we would love to welcome you back soon.",مرّ وقت منذ زيارتك الأخيرة إلى {0}. أنت من ضيوفنا الدائمين، ويسعدنا أن نستقبلك قريبًا.
 "Hello {0},",مرحبًا {0}،
 You get this because you agreed to hear from {0}. Reply to this email to stop.,تصلك هذه الرسالة لأنك وافقت على تلقي رسائل من {0}. للإيقاف، رُدّ على هذه الرسالة.
+Arrival,الوصول
+Guests,الضيوف
+Logged by,سجله
+Logged on,تاريخ التسجيل
+Notes,ملاحظات
+Turnaways,الطلبات المرفوضة

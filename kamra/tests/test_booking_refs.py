@@ -6,6 +6,7 @@ from __future__ import annotations
 import sys
 import types
 import unittest
+from unittest.mock import patch
 
 
 class _Row(dict):
@@ -59,16 +60,23 @@ def _install_stub():
 	frappe.throw = throw
 	frappe.db = types.SimpleNamespace(get_value=get_value)
 	frappe.get_all = get_all
-	sys.modules["frappe"] = frappe
+	return frappe
 
 
+_STUB = _install_stub()
 if "frappe" not in sys.modules:
-	_install_stub()
+	sys.modules["frappe"] = _STUB
 
 from kamra import booking_refs  # noqa: E402
 
 
 class TestDisabledRefs(unittest.TestCase):
+	def setUp(self):
+		# the rows above stand in for the database, on a bench too
+		stubbed = patch.object(booking_refs, "frappe", _STUB)
+		stubbed.start()
+		self.addCleanup(stubbed.stop)
+
 	def test_active_id_code_and_name_resolve(self):
 		self.assertEqual(booking_refs.resolve_room_type("Palace", "Palace-DLX"), "Palace-DLX")
 		self.assertEqual(booking_refs.resolve_room_type("Palace", "dlx"), "Palace-DLX")

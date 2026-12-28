@@ -129,7 +129,7 @@ class GuestInboxTestCase(IntegrationTestCase):
 		self.pull()
 		name = frappe.db.get_value("Guest Review", {"connection": self.conn.name})
 		with patch("frappe.get_roles", return_value=["Kamra Agent"]), \
-		     patch.object(frappe.session, "user", "agent@test.local"), \
+		     patch.dict(frappe.session, {"user": "agent@test.local"}), \
 		     patch("kamra.webhooks.safe_request", self.api), self.assertRaises(frappe.PermissionError):
 			gi.send_review_reply.__wrapped__(name, "Thanks")
 

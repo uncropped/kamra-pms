@@ -14988,11 +14988,12 @@ def t_csrf_token_saved_by_another_request():
 	import frappe.sessions
 
 	from kamra import api
+	from kamra.csrf import stored_sid
 	sid = "eval-csrf-first-requests"
 	frappe.db.sql(
 		"insert into `tabSessions` (sid, user, lastupdate, sessiondata, status)"
 		" values (%s, 'Administrator', now(), %s, 'Active')",
-		(sid, '{"csrf_token": "eval-saved"}'))
+		(stored_sid(sid), '{"csrf_token": "eval-saved"}'))
 
 	def refused_until_it_has_one():
 		# the database refuses this request's save: the other one got in first
@@ -15010,7 +15011,7 @@ def t_csrf_token_saved_by_another_request():
 		assert token == "eval-saved", token
 	finally:
 		frappe.local.session = real
-		frappe.db.sql("delete from `tabSessions` where sid = %s", sid)
+		frappe.db.sql("delete from `tabSessions` where sid = %s", stored_sid(sid))
 
 
 @check("password sign-in turned off: no reset link is made and none signs anyone in")

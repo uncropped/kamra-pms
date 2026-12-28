@@ -10,10 +10,12 @@ import threading
 from unittest.mock import MagicMock, patch
 
 import frappe
+from frappe.auth import CookieManager
 from frappe.tests import IntegrationTestCase
 from frappe.utils import now_datetime
 
 from kamra import api
+from kamra.csrf import stored_sid
 from kamra.www import kamra as shell
 
 
@@ -40,6 +42,7 @@ class FirstRequestsAtOnceTestCase(IntegrationTestCase):
 		if not frappe.db.sql("SHOW VARIABLES LIKE 'innodb_snapshot_isolation'"):
 			self.skipTest("this database takes both writes")
 		self.sid = frappe.generate_hash()
+		self.row = stored_sid(self.sid)
 		self.saved = (frappe.local.session, getattr(frappe.local, "session_obj", None),
 		              frappe.local.form_dict)
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the next statements start a fresh transaction
@@ -47,7 +50,7 @@ class FirstRequestsAtOnceTestCase(IntegrationTestCase):
 		frappe.db.sql(
 			"insert into `tabSessions` (sid, user, lastupdate, sessiondata, status)"
 			" values (%s, 'Administrator', %s, %s, 'Active')",
-			(self.sid, now_datetime(), self.session_data()))
+			(self.row, now_datetime(), self.session_data()))
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- as sign-in does
 		self.addCleanup(self.remove)
 		# outside tests Frappe writes a new token to the row straight away
@@ -57,6 +60,9 @@ class FirstRequestsAtOnceTestCase(IntegrationTestCase):
 		# this request resumes the session, and so has read the database
 		frappe.local.form_dict = frappe._dict(sid=self.sid)
 		frappe.local.request_ip = "127.0.0.1"
+		if not hasattr(frappe.local, "cookie_manager"):  # a web request has one
+			frappe.local.cookie_manager = CookieManager()
+			self.addCleanup(delattr, frappe.local, "cookie_manager")
 		frappe.local.session_obj = frappe.sessions.Session(user=None, resume=True)
 		self.assertEqual(frappe.session.user, "Administrator")
 		self.assertFalse(frappe.session.data.csrf_token)
@@ -64,8 +70,8 @@ class FirstRequestsAtOnceTestCase(IntegrationTestCase):
 	def remove(self):
 		frappe.db.rollback()
 		frappe.local.session, frappe.local.session_obj, frappe.local.form_dict = self.saved
-		frappe.cache.hdel("session", self.sid)
-		frappe.db.sql("delete from `tabSessions` where sid = %s", self.sid)
+		frappe.cache.hdel("session", self.row)
+		frappe.db.sql("delete from `tabSessions` where sid = %s", self.row)
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- undo the committed row
 		frappe.db.sql("SET SESSION innodb_snapshot_isolation = DEFAULT")
 
@@ -81,7 +87,7 @@ class FirstRequestsAtOnceTestCase(IntegrationTestCase):
 			frappe.init(site, sites_path=sites_path)
 			try:
 				frappe.connect()
-				frappe.db.sql("update `tabSessions` set sessiondata = %s where sid = %s", (row, self.sid))
+				frappe.db.sql("update `tabSessions` set sessiondata = %s where sid = %s", (row, self.row))
 				frappe.db.commit()  # nosemgrep: frappe-manual-commit -- as the other request would
 			finally:
 				frappe.destroy()
@@ -93,7 +99,7 @@ class FirstRequestsAtOnceTestCase(IntegrationTestCase):
 	def saved_token(self):
 		frappe.db.rollback()  # a fresh snapshot, to see what was committed
 		return frappe.parse_json(frappe.db.sql(
-			"select sessiondata from `tabSessions` where sid = %s", self.sid)[0][0]).get("csrf_token")
+			"select sessiondata from `tabSessions` where sid = %s", self.row)[0][0]).get("csrf_token")
 
 	def test_the_open_tab_takes_the_token_the_page_saved(self):
 		self.meanwhile(csrf_token="from-the-page")
