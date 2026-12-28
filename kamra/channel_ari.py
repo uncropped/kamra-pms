@@ -829,6 +829,13 @@ def queue_full_sync(conn) -> None:
 
 
 
+def full_sync_too_soon(conn) -> bool:
+	"""The last full sync is less than 24 h old (Channex admits one a day)."""
+	last = conn.last_full_sync
+	return bool(last) and (
+		frappe.utils.now_datetime() - frappe.utils.get_datetime(last)).total_seconds() < 86400
+
+
 @frappe.whitelist()
 @require_roles("Revenue Manager", "Hotel Admin")
 def request_full_sync(connection: str, confirm: int = 0) -> dict:
@@ -836,11 +843,8 @@ def request_full_sync(connection: str, confirm: int = 0) -> dict:
 	"last_full_sync"} when the last one is less than 24 h old and confirm is
 	not set (Channex admits one a day)."""
 	conn = frappe.get_doc("Channel Manager Connection", connection)
-	last = conn.last_full_sync
-	if last and not int(confirm or 0):
-		age = (frappe.utils.now_datetime() - frappe.utils.get_datetime(last)).total_seconds()
-		if age < 86400:
-			return {"needs_confirm": True, "last_full_sync": str(last)}
+	if full_sync_too_soon(conn) and not int(confirm or 0):
+		return {"needs_confirm": True, "last_full_sync": str(conn.last_full_sync)}
 	queue_full_sync(conn)
 	return {"queued": True}
 
@@ -849,8 +853,8 @@ def request_full_sync(connection: str, confirm: int = 0) -> dict:
 @require_roles("Revenue Manager", "Hotel Admin", "Front Desk")
 def outbox_status(connection: str) -> dict:
 	"""The connection panel: whether the connection goes through the outbox,
-	rows waiting and failed, pauses per kind (s) and the last push and full
-	sync."""
+	rows waiting and failed, pauses per kind (s), the last push and full sync,
+	and the last pushes with the task ids the provider answered."""
 	conn = frappe.get_doc("Channel Manager Connection", connection)
 	now = _now()
 	paused = {}
@@ -859,7 +863,13 @@ def outbox_status(connection: str) -> dict:
 		if until and float(until) > now:
 			paused[kind] = math.ceil(float(until) - now)
 	count = lambda status: frappe.db.count("Channel ARI Outbox", {"connection": connection, "status": status})  # noqa: E731
-	return {"outbox": _supports_outbox(conn.provider),
+	pushes = [{"at": str(r.modified), "reason": r.reason or "", "date_from": str(r.date_from or ""),
+	           "date_to": str(r.date_to or ""), "task_ids": r.task_ids.split("\n")}
+	          for r in frappe.get_all("Channel ARI Outbox",
+	                                  filters={"connection": connection, "task_ids": ("is", "set")},
+	                                  fields=["modified", "reason", "date_from", "date_to", "task_ids"],
+	                                  order_by="modified desc", limit=20)]
+	return {"outbox": _supports_outbox(conn.provider), "pushes": pushes,
 	        "pending": count("Pending") + count("Sending"), "failed": count("Failed"), "paused": paused,
 	        "last_push": str(conn.last_push or ""), "last_push_status": conn.last_push_status or "",
 	        "last_full_sync": str(conn.last_full_sync or "")}

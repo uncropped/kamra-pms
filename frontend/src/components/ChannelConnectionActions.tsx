@@ -14,6 +14,7 @@ export type OutboxStatus = {
   last_push: string
   last_push_status: string
   last_full_sync: string
+  pushes: { at: string; reason: string; date_from: string; date_to: string; task_ids: string[] }[]
 }
 
 type MappingRow = { room_type: string; external_room_id: string; external_rate_id: string; rate_plan?: string | null }
@@ -123,7 +124,22 @@ export default function ChannelConnectionActions({ row, reload }: { row: Row; re
         <Button variant="outline" disabled={busy} onClick={() => { void fullSync(0) }}>
           {t("Full sync")}
         </Button>
+        <Button variant="ghost" disabled={busy} onClick={refresh}>{t("Refresh")}</Button>
       </div>
+
+      {!!status?.pushes?.length && (
+        <details className="text-xs">
+          <summary className="cursor-pointer text-zinc-500">{t("Recent pushes and task IDs")}</summary>
+          <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto">
+            {status.pushes.map((p) => (
+              <li key={`${p.at}|${p.reason}|${p.date_from}`}>
+                <div className="text-zinc-500">{moment(p.at)} · {p.reason} · {p.date_from} – {p.date_to}</div>
+                {p.task_ids.map((id) => <code key={id} className="block select-all break-all">{id}</code>)}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       {confirmSince !== null && (
         <div role="alertdialog" className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">

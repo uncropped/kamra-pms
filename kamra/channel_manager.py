@@ -374,6 +374,9 @@ def push_ari(connection: str, days: int | None = None):
 		frappe.throw("This connection is not active.")
 	from kamra import channel_ari
 	if channel_ari.uses_outbox(connection):
+		if channel_ari.full_sync_too_soon(conn):
+			frappe.throw(_("The last full sync is less than 24 hours old. Changes go out on their own; "
+			               "to send everything again, use Full sync on the connection."))
 		channel_ari.queue_full_sync(conn)
 		return {"ok": True, "queued": True, "detail": "full sync queued"}
 	snapshot = ari_snapshot(conn.property, connection,

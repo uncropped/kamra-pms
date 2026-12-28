@@ -761,6 +761,18 @@ class ChannexAriTriggersTestCase(_AriWorkerMixin, IntegrationTestCase):
 		self.assertEqual(request_full_sync(self.conn.name, confirm=1), {"queued": True})
 		self.assertEqual([r.status for r in self.rows(full=1)], ["Sent", "Pending"])
 
+	def test_the_push_endpoint_keeps_to_one_full_sync_a_day(self):
+		"""channel_manager.push_ari queues the same full sync: it is held to
+		the same 24 h, and only the Full sync button can confirm another."""
+		from kamra.channel_manager import push_ari
+		self.assertTrue(push_ari(self.conn.name)["queued"])
+		with self.assertRaisesRegex(frappe.ValidationError, "24 hours"):
+			push_ari(self.conn.name)
+		self.assertEqual(len(self.rows(full=1)), 1)
+		frappe.db.set_value("Channel Manager Connection", self.conn.name, "last_full_sync",
+		                    frappe.utils.add_days(frappe.utils.now_datetime(), -2))
+		self.assertTrue(push_ari(self.conn.name)["queued"])
+
 	def test_cert_13_no_timer_full_sync(self):
 		"""Case 13: only changes - no full sync on a timer. No scheduled job
 		sends one for Channex (the hourly push_all_ari skips the outbox
@@ -845,6 +857,11 @@ class ChannexAriTriggersTestCase(_AriWorkerMixin, IntegrationTestCase):
 		self.assertEqual((status["pending"], status["failed"]), (1, 0))
 		self.assertEqual(status["paused"], {})
 		self.assertIs(status["outbox"], True)
+		self.assertEqual(status["pushes"], [])
+		self.flush()
+		push = self.ari.outbox_status(self.conn.name)["pushes"][0]
+		self.assertTrue(push["task_ids"][0].startswith("task-"))
+		self.assertEqual((push["date_from"], push["date_to"]), (day(5), day(5)))
 		frappe.db.set_value("Channel Manager Connection", self.conn.name, "provider", "AioSell")
 		self.assertIs(self.ari.outbox_status(self.conn.name)["outbox"], False)
 
