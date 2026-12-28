@@ -7979,6 +7979,7 @@
   "The whole membership": "Die ganze Mitgliedschaft",
   "The visit limit counts": "Das Besuchslimit zählt",
   "Spa and recreation": "Spa und Freizeit",
-  "Closed invoices and paid spa receipts, ready to import into your books.": "Abgeschlossene Rechnungen und bezahlte Spa-Quittungen, bereit für den Import in Ihre Buchhaltung.",
-  "{n} spa receipts": "{n} Spa-Quittungen"
+  "Closed invoices, spa receipts and restaurant bills, ready to import into your books.": "Abgeschlossene Rechnungen, Spa-Quittungen und Restaurantrechnungen, bereit für den Import in Ihre Buchhaltung.",
+  "{n} spa receipts": "{n} Spa-Quittungen",
+  "{n} restaurant bills": "{n} Restaurantrechnungen"
 }

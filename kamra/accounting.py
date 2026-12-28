@@ -15,8 +15,9 @@ from kamra.authz import require_perm
 def export_invoices(property: str, from_date: str, to_date: str):
 	"""Every closed invoice in the window as accounting rows: one voucher per
 	invoice, taxable value, tax split (pack-shaped), party and identifiers.
-	Visits and memberships paid at the recreation desk have no invoice: each
-	is a row of its own under its receipt number, on the day it was paid."""
+	Visits and memberships paid at the recreation desk and restaurant bills
+	paid at the outlet have no invoice: each is a row of its own under its
+	receipt or bill number, and a restaurant refund a negative row under its."""
 	from kamra.api import folio_invoice
 	from kamra.localization import default_currency, pack_for
 
@@ -65,12 +66,19 @@ def export_invoices(property: str, from_date: str, to_date: str):
 		rows.append(row)
 
 	invoices = len(rows)
-	receipts = _desk_receipts(property, prop, from_date, to_date, components, ratios)
+	from kamra import outlet_sales
+	from kamra.recreation import desk_sales
+	spa, restaurant = (
+		_receipts(sales, property, prop, components, ratios)
+		for sales in (desk_sales(property, from_date, to_date),
+		              outlet_sales.paid_bills(property, from_date, to_date)))
+	receipts = spa + restaurant
 	rows = sorted(rows + receipts, key=lambda r: r["date"])
 
 	totals = {
 		"invoices": invoices,
-		"receipts": len(receipts),
+		"receipts": len(spa),
+		"restaurant_receipts": len(restaurant),
 		"taxable": round(sum(r["taxable"] for r in rows), 2),
 		"total_tax": round(sum(r["total_tax"] for r in rows), 2),
 		"grand_total": round(sum(r["grand_total"] for r in rows), 2),
@@ -85,23 +93,29 @@ def export_invoices(property: str, from_date: str, to_date: str):
 	}
 
 
-def _desk_receipts(property, prop, from_date, to_date, components, ratios) -> list[dict]:
+def _receipts(sales: list, property, prop, components, ratios) -> list[dict]:
+	"""Sales paid at a desk or a till, as accounting rows."""
 	from kamra.ledger import code_for_charge_type, gl_code_of
 	from kamra.localization import pack_for, service_code_for
-	from kamra.recreation import desk_sales
 	out = []
-	for s in desk_sales(property, from_date, to_date):
+	for s in sales:
 		service = service_code_for(pack_for(property), prop, s["charge_type"]) or ""
 		gl = gl_code_of(code_for_charge_type(s["charge_type"])) or ""
 		tax = {c: round(s["tax"] * ratios[c], 2) for c in components}
-		line = {"service_code": service, "gl_code": gl, "rate": s["rate"], "taxable": s["net"],
-		        "total_tax": s["tax"], **tax, "total": round(s["net"] + s["tax"], 2),
-		        "description": s["item"]}
+		untaxed = s.get("untaxed") or 0.0  # a service charge without tax
+		net = round(s["net"] - untaxed, 2)
+		lines = [{"service_code": service, "gl_code": gl, "rate": s["rate"], "taxable": net,
+		          "total_tax": s["tax"], **tax, "total": round(net + s["tax"], 2),
+		          "description": s["item"]}]
+		if untaxed:
+			lines.append({"service_code": service, "gl_code": gl, "rate": 0.0, "taxable": untaxed,
+			              "total_tax": 0.0, **{c: 0.0 for c in components}, "total": untaxed,
+			              "description": s["item"]})
 		out.append({
 			"invoice_number": s["ref"], "date": s["date"], "party": s["who"] or "Guest",
 			"party_tax_id": "", "place_of_supply": "", "service_code": service, "gl_code": gl,
 			"taxable": s["net"], "total_tax": s["tax"],
-			"grand_total": round(s["net"] + s["tax"] + s["rounding"], 2), "lines": [line], **tax})
+			"grand_total": round(s["net"] + s["tax"] + s["rounding"], 2), "lines": lines, **tax})
 	return out
 
 

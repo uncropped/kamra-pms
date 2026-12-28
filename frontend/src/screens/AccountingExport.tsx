@@ -18,7 +18,7 @@ interface ExportData {
   tax_label: string
   tax_id_label: string
   currency: string
-  totals: { invoices: number; receipts?: number; taxable: number; total_tax: number; grand_total: number }
+  totals: { invoices: number; receipts?: number; restaurant_receipts?: number; taxable: number; total_tax: number; grand_total: number }
 }
 
 /** A column in a tool's import file: label shown, and how to pull the value. */
@@ -180,7 +180,7 @@ export default function AccountingExport() {
       <header className="flex items-center gap-2">
         <FileSpreadsheet className="size-5 text-brand-600" aria-hidden />
         <h1 className="text-xl font-semibold tracking-tight">{translate("Accounting Export")}</h1>
-        <p className="ml-2 text-sm text-zinc-500">{translate("Closed invoices and paid spa receipts, ready to import into your books.")}</p>
+        <p className="ml-2 text-sm text-zinc-500">{translate("Closed invoices, spa receipts and restaurant bills, ready to import into your books.")}</p>
       </header>
 
       <Card>
@@ -226,7 +226,7 @@ export default function AccountingExport() {
           {data && (
             <>
               <p className="mb-3 text-sm text-zinc-500">
-                {data.totals.invoices}{translate(" invoice")}{data.totals.invoices === 1 ? "" : translate("s")}{data.totals.receipts ? ` · ${translate("{n} spa receipts", { n: data.totals.receipts })}` : ""}{translate(" · taxable ")}{cur()}
+                {data.totals.invoices}{translate(" invoice")}{data.totals.invoices === 1 ? "" : translate("s")}{data.totals.receipts ? ` · ${translate("{n} spa receipts", { n: data.totals.receipts })}` : ""}{data.totals.restaurant_receipts ? ` · ${translate("{n} restaurant bills", { n: data.totals.restaurant_receipts })}` : ""}{translate(" · taxable ")}{cur()}
                 {data.totals.taxable.toLocaleString(moneyLocale())} · {data.tax_label} {cur()}
                 {data.totals.total_tax.toLocaleString(moneyLocale())}{translate(" · total ")}{cur()}
                 {data.totals.grand_total.toLocaleString(moneyLocale())}

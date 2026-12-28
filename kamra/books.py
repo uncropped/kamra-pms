@@ -248,8 +248,9 @@ def _revenue(property: str, start, end) -> dict:
 
 
 def tax_collected(property: str, start, end) -> float:
-	"""Tax on guest bills (folio charges) plus banquets billed outside a
-	folio, and visits and memberships paid at the recreation desk. Tax on restaurant bills paid at the outlet is not split out."""
+	"""Tax on guest bills (folio charges), plus what is on no folio: banquets
+	billed apart, visits and memberships paid at the recreation desk, and
+	restaurant bills paid at the outlet, less refunds."""
 	folio = frappe.db.sql(
 		"""SELECT COALESCE(SUM(fc.gst_amount), 0)
 		   FROM `tabFolio Charge` fc JOIN `tabFolio` f ON fc.parent = f.name
@@ -261,8 +262,10 @@ def tax_collected(property: str, start, end) -> float:
 		   WHERE property = %(p)s AND event_date BETWEEN %(s)s AND %(e)s
 		     AND {BANQUET_HELD} AND IFNULL(posted_to_folio, 0) = 0""",
 		{"p": property, "s": start, "e": end, "t": nowdate()})[0][0]
+	from kamra import outlet_sales
 	from kamra.recreation import desk_sales
-	return _r(flt(folio) + flt(banquet) + sum(s["tax"] for s in desk_sales(property, start, end)))
+	return _r(flt(folio) + flt(banquet) + outlet_sales.tax(property, start, end)
+	          + sum(s["tax"] for s in desk_sales(property, start, end)))
 
 
 def _bills_in(property: str, start, end):

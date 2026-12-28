@@ -116,7 +116,9 @@ any dates up to a year):
   restaurant bill, and a banquet from the function on its event date.
   Spa visits and memberships paid at the recreation desk count on the
   day they were paid, and are in the Accounting Export under their receipt
-  number. The room levy and go-live balances are not revenue.
+  number. Restaurant bills paid at the outlet are in the export too, under
+  their bill number, and a refund as a negative row. The room levy and
+  go-live balances are not revenue.
 - **Expenses**: approved supplier bills by category on their bill date,
   petty cash by category, and cash paid out from the tills. Bills still
   awaiting approval are left out until approved (the cash outlook shows
