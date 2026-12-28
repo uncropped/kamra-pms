@@ -269,7 +269,9 @@ non-refundable, corporate.
 3. Pick a **Modifier type** and a **Modifier value**: **Percent** with
    `-10` is 10% off; **Amount** adds a fixed amount to the stay;
    **Absolute** replaces the room total.
-4. Optional: a **Cancellation policy** line, and **Default plan**.
+4. Optional: **Non-refundable** (cancelling a booking on this plan costs
+   the full stay on any date, and the booking owes the whole amount in
+   advance), a **Cancellation policy** line, and **Default plan**.
 5. Click **Save**.
 
 ![The rate plans: Best Available Rate, Non-refundable, Corporate negotiated and an unpublished Package, each with its modifier](/img/revenue/rate-plans.png)

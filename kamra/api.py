@@ -6910,18 +6910,20 @@ def _cancellation_terms(res):
 	from kamra.pricing import stay_season_rules
 
 	rules = stay_season_rules(res.property, res.check_in_date,
-	                          res.check_out_date, res.room_type)
+	                          res.check_out_date, res.room_type,
+	                          rate_plan=res.rate_plan)
 	if rules["non_refundable"]:
-		# Peak dates are sold on the understanding that they are not given
-		# back; no band of the policy applies.
+		# Peak dates, and a non-refundable rate, are sold on the understanding
+		# that they are not given back; no band of the policy applies.
 		return {
 			"days_before_arrival": days_before,
 			"free_cancel_days": int(policy.free_cancel_days or 0),
 			"inside_window": True,
 			"fee_basis": "100% of stay",
 			"tier": {"days_before": days_before, "charge_pct": 100.0,
-			         "label": rules["season"] or "Non-refundable dates"},
+			         "label": rules["non_refundable_plan"] or rules["season"] or "Non-refundable dates"},
 			"non_refundable_season": rules["season"],
+			"non_refundable_plan": rules["non_refundable_plan"],
 			"estimated_fee": percent_fee(res, 100),
 		}
 
@@ -9657,7 +9659,8 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 	          override_package=override_pkg_flag)
 	if isinstance(q, dict):
 		q["cancellation"] = cancellation_outlook(
-			property, room_type, check_in_date, check_out_date)
+			property, room_type, check_in_date, check_out_date,
+			q.get("rate_plan") or rate_plan or None)  # a company's own plan too
 	return q
 
 
@@ -9669,7 +9672,7 @@ def _fee_label(basis: str) -> str:
 
 
 def cancellation_outlook(property: str, room_type: str, check_in_date: str,
-                         check_out_date: str) -> dict:
+                         check_out_date: str, rate_plan: str | None = None) -> dict:
 	"""The cancellation terms a quote can promise, decided by the same rules
 	cancellation_preview applies when someone actually cancels (season,
 	tiers, then the single free window) - evaluated from today, so a window
@@ -9683,11 +9686,12 @@ def cancellation_outlook(property: str, room_type: str, check_in_date: str,
 
 	days_now = date_diff(check_in_date, nowdate())
 	rules = stay_season_rules(property, check_in_date, check_out_date,
-	                          room_type)
+	                          room_type, rate_plan=rate_plan)
 	if rules["non_refundable"]:
 		return {"free_now": False, "free_until": None,
 		        "fee_basis": "100% of stay",
 		        "fee_label": _fee_label("100% of stay"),
+		        "non_refundable_plan": rules["non_refundable_plan"],
 		        "non_refundable_season": rules["season"]
 		        or "Non-refundable dates"}
 

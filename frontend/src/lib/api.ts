@@ -635,6 +635,7 @@ export interface CancellationOutlook {
   /** "the first night", "50% of the stay" */
   fee_label: string
   non_refundable_season: string | null
+  non_refundable_plan?: string | null
 }
 
 export const DEMO_PROPERTY = "Kamra Demo Palace"

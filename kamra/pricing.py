@@ -1063,7 +1063,8 @@ def room_displayed_rate(property: str, net, gst, *,
 
 def stay_season_rules(property: str, check_in, check_out,
                       room_type: str | None = None,
-                      skip_package_minimum: bool = False) -> dict:
+                      skip_package_minimum: bool = False,
+                      rate_plan: str | None = None) -> dict:
 	"""The strictest season rules a stay runs into.
 
 	Peak dates carry more than a price: New Year wants a two-night minimum,
@@ -1073,6 +1074,9 @@ def stay_season_rules(property: str, check_in, check_out,
 
 	skip_package_minimum: a manager-overridden booking drops only the
 	holiday package's minimum stay; its payment terms still apply.
+
+	rate_plan: a non-refundable plan makes the stay non-refundable on any date
+	and wants all of it paid in advance.
 
 	Returns the longest minimum stay any covered night asks for, whether any
 	of them is non-refundable or wants full payment on booking, the earliest
@@ -1132,7 +1136,14 @@ def stay_season_rules(property: str, check_in, check_out,
 			advance_season = pkg.package_name
 		holiday = pkg.package_name
 
+	plan = frappe.db.get_value("Rate Plan", {"name": rate_plan, "non_refundable": 1},
+	                           "rate_plan_name") if rate_plan else None
+	if plan:
+		non_refundable = full_payment = True
+		advance_pct, advance_season = 100.0, plan
+
 	return {"minimum_nights": min_nights, "non_refundable": non_refundable,
+	        "non_refundable_plan": plan,
 	        "season": named, "nights": nights, "full_payment": full_payment,
 	        "no_small_group": no_small_group, "is_holiday": bool(holiday),
 	        "holiday": holiday, "advance_percent": advance_pct,
@@ -1587,7 +1598,7 @@ def quote(
 	# holiday dates can charge a small party the house rate, as a weekend does
 	stay_rules = stay_season_rules(
 		property, check_in_date, check_out_date, room_type,
-		skip_package_minimum=bool(override_package),
+		skip_package_minimum=bool(override_package), rate_plan=rate_plan,
 	)
 	if stay_rules["no_small_group"]:
 		small_ok = False
@@ -2151,7 +2162,7 @@ def quote(
 		# the date rules this stay runs into, so a booking page or an agent
 		# can say why a stay needs two nights or full payment
 		"stay_rules": {k: stay_rules[k] for k in (
-			"minimum_nights", "season", "non_refundable", "full_payment",
+			"minimum_nights", "season", "non_refundable", "non_refundable_plan", "full_payment",
 			"is_holiday", "holiday", "advance_percent", "advance_season",
 			"free_cancel_days", "late_cancel_fee", "cancel_season")},
 		"is_holiday": stay_rules["is_holiday"],

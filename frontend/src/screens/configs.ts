@@ -148,6 +148,7 @@ export const ratePlansConfig: ScreenConfig = {
     { field: "min_hours", label: "Minimum hours", type: "float" },
     { field: "block_hours", label: "Block hours", type: "float" },
     { field: "block_rate", label: "Block rate", type: "currency" },
+    { field: "non_refundable", label: "Non-refundable", type: "check", hint: "Cancelling a booking on this plan costs the full stay, and the whole amount is due in advance" },
     { field: "cancellation_policy", label: "Cancellation policy", type: "data" },
     { field: "is_default", label: "Default plan", type: "check" },
     { field: "disabled", label: "Disabled (unpublished)", type: "check", hint: "Tick to unpublish; clear to activate at booking" },
