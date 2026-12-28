@@ -1,10 +1,10 @@
 """Guest reviews and OTA guest messages (#537), read and answered through the
 channel manager.
 
-Reviews (Guest Review) and messages (OTA Message) come in two ways: the
-connection's webhook (kamra.channel_manager.webhook routes `message` and
-`review` events here) and a pull every 15 minutes, so a lost webhook loses
-nothing. Each is linked to the stay by the OTA's booking reference
+Reviews (Guest Review) and messages (OTA Message) come in by the connection's
+webhook (kamra.channel_manager.webhook routes `message`, `review` and
+`updated_review` events here). They are never polled: the lists are read only
+when staff ask (check_inbox) or when an event arrives without its data. Each is linked to the stay by the OTA's booking reference
 (Reservation.ota_ref).
 
 Staff answer from Kamra and the answer goes back through the channel manager.
@@ -45,10 +45,6 @@ def _supports(provider: str | None, what: str) -> bool:
 
 def _error_key(connection: str) -> str:
 	return f"kamra:ota_inbox_error:{connection}"
-
-
-def _no_app_key(connection: str) -> str:
-	return f"kamra:ota_inbox_no_app:{connection}"
 
 
 @frappe.whitelist()
@@ -164,18 +160,24 @@ def store_message(conn, m: dict, provider=None) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# Pull (every 15 minutes) and webhook
+# Webhook, and a read when one is asked for
 # ---------------------------------------------------------------------------
 
-def pull_all_inbox() -> None:
-	"""Scheduler: queue a read of each active connection that has an inbox.
-	A connection without the paid Messages & Reviews app is tried once a day."""
-	for c in frappe.get_all("Channel Manager Connection", filters={"active": 1}, fields=["name", "provider"]):
-		if frappe.cache.get_value(_no_app_key(c.name)):
-			continue
+@frappe.whitelist(methods=["POST"])
+@require_perm("OTA Message", "write")
+def check_inbox(property: str) -> dict:
+	"""Staff ask for a read now: the reviews from before the webhook was set
+	up, or one that was lost. Nothing runs this on a schedule."""
+	for c in frappe.get_all("Channel Manager Connection", filters={"property": property, "active": 1},
+	                        fields=["name", "provider"]):
 		if _supports(c.provider, "reviews") or _supports(c.provider, "messages"):
-			frappe.enqueue("kamra.guest_inbox.pull_inbox", queue="short", connection=c.name,
-			               job_id=f"ota_inbox::{c.name}", deduplicate=True)
+			_queue_pull(c.name)
+	return {"queued": True}
+
+
+def _queue_pull(connection: str) -> None:
+	frappe.enqueue("kamra.guest_inbox.pull_inbox", queue="short", connection=connection,
+	               job_id=f"ota_inbox::{connection}", deduplicate=True)
 
 
 def pull_inbox(connection: str) -> dict:
@@ -198,7 +200,6 @@ def pull_inbox(connection: str) -> dict:
 		if status == 403:
 			# a normal state for a paid add-on: the screen shows it, the Error Log does not
 			error = _("The Messages & Reviews app is not enabled for this property on Channex.")
-			frappe.cache.set_value(_no_app_key(connection), 1, expires_in_sec=24 * 3600)
 		else:
 			error = str(getattr(exc, "detail", "") or exc)[:200]
 			frappe.log_error(title=f"OTA inbox pull failed: {connection}")
@@ -223,6 +224,8 @@ def apply_inbox_event(connection: str, payload: dict) -> None:
 	parsed = provider.parse_inbox_webhook(conn, payload)
 	if parsed:
 		kind, item = parsed
+		if not item.get("external_id"):  # the webhook is set to send no data: read it
+			return _queue_pull(connection)
 		(store_review if kind == "review" else store_message)(conn, item, provider)
 
 

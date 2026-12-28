@@ -17927,6 +17927,43 @@
      }
     },
     {
+     "name": "check_inbox",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "Authorization",
+        "value": "token {{api_key}}:{{api_secret}}"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/method/kamra.guest_inbox.check_inbox",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "method",
+        "kamra.guest_inbox.check_inbox"
+       ]
+      },
+      "description": "Staff ask for a read now: the reviews from before the webhook was set\nup, or one that was lost. Nothing runs this on a schedule.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"property\": \"Your Property\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     }
+    },
+    {
      "name": "reviews",
      "request": {
       "method": "POST",

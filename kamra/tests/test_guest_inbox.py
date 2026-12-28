@@ -2,6 +2,8 @@
 webhooks.safe_request), linked to the stay, answered back through the channel;
 a reply draft never sends itself."""
 
+import json
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
@@ -159,9 +161,10 @@ class GuestInboxTestCase(IntegrationTestCase):
 			gi.apply_inbox_event(self.conn.name, payload)
 		self.assertEqual(frappe.db.get_value("OTA Message", {"external_id": "m-9"}, "reservation"), self.stay)
 		# through the connection's webhook: no booking pull is queued
-		frappe.local.request = None
-		with patch("frappe.enqueue") as enqueue:
-			cm.webhook(connection=self.conn.name, secret="s", **payload)
+		request = SimpleNamespace(args={}, data=json.dumps(payload).encode())
+		with patch("frappe.enqueue") as enqueue, patch.object(frappe.local, "request", request, create=True), \
+		     patch("frappe.get_request_header", return_value="s"):
+			cm.webhook(connection=self.conn.name)
 		self.assertEqual([c.args[0] for c in enqueue.call_args_list], ["kamra.guest_inbox.apply_inbox_event"])
 
 	def test_without_the_app_channex_403_is_reported(self):
@@ -172,10 +175,37 @@ class GuestInboxTestCase(IntegrationTestCase):
 		self.assertTrue(row["reviews"] and row["messages"])
 		self.assertIn("Messages & Reviews", row["error"])
 		self.assertFalse(frappe.get_all("Error Log", filters={"method": f"OTA inbox pull failed: {self.conn.name}"}))
+
+	def test_reviews_are_never_read_on_a_schedule(self):
+		jobs = frappe.get_hooks("scheduler_events", app_name="kamra")
+		self.assertNotIn("guest_inbox", str(jobs))
+
+	def test_review_webhooks_store_and_update_without_reading_the_list(self):
+		def event(name, **kw):
+			return {"event": name, "property_id": self.pid, "payload": {
+				"id": "rv-7", "ota": "BookingCom", "property_id": self.pid, "ota_reservation_id": self.ref,
+				"overall_score": 9.0, "reviewer_name": "Amina", "received_at": "2026-12-01T09:00:00Z", **kw}}
+		with patch("kamra.webhooks.safe_request", self.api):
+			gi.apply_inbox_event(self.conn.name, event("review", content=None))
+			gi.apply_inbox_event(self.conn.name, event("updated_review", content="Lovely stay"))
+		rows = frappe.get_all("Guest Review", filters={"connection": self.conn.name},
+		                      fields=["content", "score", "reservation"])
+		self.assertEqual([(r.content, r.score, r.reservation) for r in rows], [("Lovely stay", 9.0, self.stay)])
+		self.assertEqual(self.api.calls, [])
+
+	def test_an_event_without_its_data_reads_the_list_once(self):
+		notice = {"event": "review", "property_id": self.pid, "user_id": "u", "timestamp": "2026-12-01T09:00:00Z"}
 		with patch("frappe.enqueue") as enqueue:
-			gi.pull_all_inbox()  # tried again tomorrow, not every 15 minutes
-		self.assertNotIn(self.conn.name, [c.kwargs.get("connection") for c in enqueue.call_args_list])
-		frappe.cache.delete_value(gi._no_app_key(self.conn.name))
+			self.assertTrue(gi.route_webhook(self.conn, channex, notice))
+			gi.apply_inbox_event(self.conn.name, notice)
+		self.assertEqual([c.args[0] for c in enqueue.call_args_list],
+		                 ["kamra.guest_inbox.apply_inbox_event", "kamra.guest_inbox.pull_inbox"])
+		self.assertIsNone(channex.parse_inbox_webhook(self.conn, {**notice, "property_id": "another-hotel"}))
+
+	def test_staff_can_ask_for_a_read(self):
+		with patch("frappe.enqueue") as enqueue:
+			gi.check_inbox(self.property)
+		self.assertEqual([c.kwargs["connection"] for c in enqueue.call_args_list], [self.conn.name])
 
 	def test_a_time_without_an_offset_is_utc(self):
 		with patch("frappe.utils.get_system_timezone", return_value="Asia/Kolkata"):
