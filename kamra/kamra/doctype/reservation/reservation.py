@@ -22,7 +22,8 @@ _MONEY_FIELDS = ("auto_price", "amount_before_tax", "tax_amount", "amount_after_
                  "advance_paid", "advance_due", "agreed_rate", "discount_amount",
                  "voucher_cap", "commission_amount", "cancellation_fee",
                  "exempt_tax_amount", "levy_exempt", "over_capacity_charge",
-                 "rate_lock_key", "price_kept_for", "package_override")
+                 "rate_lock_key", "price_kept_for", "package_override",
+                 "group_contract", "contract_use", "contract_meal")
 _MONEY_ROWS = {"night_rates": ("stay_date", "rate", "gst_rate", "meal_amount",
                                "hand_price", "demand_premium_pct"),
                "addons": ("experience", "qty", "rate", "amount", "gst_rate",
@@ -438,6 +439,8 @@ class Reservation(Document):
 
 	def validate(self):
 		self.guard_client_edit()
+		from kamra.group_contracts import take_from_group
+		take_from_group(self)
 		# Before any other inventory lock, so villa vs room and category
 		# capacity take this row in the same order as booking and accept.
 		if self.property:
@@ -506,7 +509,8 @@ class Reservation(Document):
 		the plan the company negotiated. Stored on the booking, so the quote,
 		the locked night rates and every folio night agree on it. Only new
 		bookings: a confirmed stay is never re-priced by a contract change."""
-		if not self.is_new() or self.rate_plan or not self.get("company"):
+		if not self.is_new() or self.rate_plan or not self.get("company") \
+				or self.get("group_contract"):
 			return
 		from kamra.pricing import negotiated_rate_plan
 		plan = negotiated_rate_plan(self.property, self.company)
@@ -517,6 +521,8 @@ class Reservation(Document):
 		"""Property.minimum_nights is a hard floor for overnight stays."""
 		if self.status in ("Cancelled", "No Show", "Checked Out", "Inquiry", "Quoted"):
 			return
+		if self.get("group_contract"):
+			return  # agreed with the operator, whatever private guests may book
 		# day-use is nights == 0; min nights applies to overnight only
 		nights = date_diff(self.check_out_date, self.check_in_date)
 		if nights <= 0:
@@ -777,6 +783,10 @@ class Reservation(Document):
 		# same rule: only when set, so existing rate-lock keys stay put
 		if flt(self.get("agreed_rate")) > 0:
 			inputs["agreed_rate"] = flt(self.get("agreed_rate"))
+		from kamra.group_contracts import quote_input
+		table = quote_input(self)
+		if table:
+			inputs["group_contract"] = table
 		if cint(self.get("levy_exempt")):
 			inputs["levy_exempt"] = True
 		# same rule: only when a child is exempt by age
@@ -1285,6 +1295,10 @@ class Reservation(Document):
 				"Meal Plan", self.meal_plan,
 				["code", "price_per_adult", "price_per_child"], as_dict=True) or {}
 			from kamra.pricing import extra_reading, meal_night_net
+			if self.get("group_contract"):
+				from kamra.group_contracts import meal_prices
+				mp = frappe._dict(meal_prices(self.group_contract, self.get("contract_meal"),
+				                              self.meal_plan, mp, self.adults, self.get("contract_use")))
 			meal = round(float(meal_night_net(
 				self.property, mp, self.adults or 1, self.children,
 				extra_reading(self.property, q.get("levy_on_extras")))), 6)

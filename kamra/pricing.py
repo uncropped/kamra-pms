@@ -1564,8 +1564,12 @@ def quote(
 	booked_on=None,
 	booking_window: bool = True,
 	override_package: bool = False,
+	group_contract: dict | None = None,
 ) -> dict:
-	"""`voucher_cap` is this stay's share of a flat voucher that one booking
+	"""`group_contract` ({name, use, meal}) prices the room and its meals from
+	a group rate table (kamra.group_contracts) and nothing else.
+
+	`voucher_cap` is this stay's share of a flat voucher that one booking
 	spreads over several rooms; 0 means the whole voucher. A percentage
 	voucher ignores it.
 
@@ -1581,7 +1585,17 @@ def quote(
 	# a stay for a company is priced on the plan the company negotiated,
 	# unless the caller named a plan of its own
 	company_plan = False
-	if not rate_plan and company:
+	table = None
+	if group_contract:
+		from kamra import group_contracts
+		if rate_plan or voucher_code or night_prices or flt(agreed_rate):
+			frappe.throw(_("A room on a group rate table takes no other rate, rate plan or voucher."))
+		table = group_contracts.night_prices(
+			group_contract["name"], check_in_date, check_out_date, adults,
+			group_contract.get("use"))
+		check_restrictions = booking_window = False
+	fixed = table is not None or bool(agreed_rate)
+	if not rate_plan and company and table is None:
 		rate_plan = negotiated_rate_plan(property, company)
 		company_plan = bool(rate_plan)
 	nights = date_diff(check_out_date, check_in_date)
@@ -1613,7 +1627,7 @@ def quote(
 	room_total = Decimal(0)
 	room_tax = Decimal(0)
 	# a plan with its own nightly prices reads its own seasons, not the room type's
-	own_plan = None if agreed_rate else own_price_plan(rate_plan)
+	own_plan = None if fixed else own_price_plan(rate_plan)
 	# Guests above the room's capacity, at the price agreed on this booking:
 	# gathered per night so each night is taxed at its own rate.
 	night_over_cap = _dec(over_capacity_charge)
@@ -1623,12 +1637,12 @@ def quote(
 	# long-stay discount: off each night's rate before tax, so the nights
 	# locked on the booking (and billed by the folio) already carry it. A
 	# desk-agreed rate is a price a person set and is left alone.
-	los = None if agreed_rate else long_stay_rule(property, room_type, nights)
+	los = None if fixed else long_stay_rule(property, room_type, nights)
 	los_pct = _dec(los.discount_percent) if los else Decimal(0)
 	# early-bird / last-minute: off each night after the long-stay discount,
 	# under the same floors; a desk-agreed or typed price is left alone
 	window = (booking_window_rules(property, room_type, check_in_date, booked_on)
-	          if booking_window and not agreed_rate else [])
+	          if booking_window and not fixed else [])
 	rails = frappe.get_all(
 		"Rate Guardrail",
 		filters={"property": property, "disabled": 0,
@@ -1643,7 +1657,7 @@ def quote(
 	day_use_meta = None
 
 	raw_pkg = active_holiday_package(property, check_in_date, check_out_date, room_type)
-	pkg = None if (agreed_rate or override_package) else raw_pkg
+	pkg = None if (fixed or override_package) else raw_pkg
 
 	# Nights the desk priced by hand. Anything that would also move the room
 	# price is refused rather than quietly dropped or stacked on the typed
@@ -1776,6 +1790,8 @@ def quote(
 			if agreed_rate:
 				# a rate the desk agreed replaces the card and the premium
 				rate, tier = _dec(agreed_rate), None
+			if table is not None:
+				rate, tier = table[str(getdate(date))], None
 			hand = typed.get(str(date))
 			if hand is not None:
 				# a night the desk priced: replaces the card, the season and
@@ -1828,7 +1844,7 @@ def quote(
 	# Hourly / block day-use: replace the one nightly rate with hours/blocks
 	# from the planned slot. Overnight stays and Nightly day-use plans are
 	# untouched. An agreed desk rate still wins.
-	if day_use and not agreed_rate:
+	if day_use and not fixed:
 		from kamra.day_use import quote_day_use_amount
 		# Gross nightly (before tax back-out) as the Full-day overstay stand-in.
 		nightly_gross = room_displayed_rate(
@@ -1861,7 +1877,7 @@ def quote(
 	else:
 		rate_plan_applied = False
 
-	if rate_plan and not agreed_rate and not rate_plan_applied:
+	if rate_plan and not fixed and not rate_plan_applied:
 		old_room_total = room_total
 		room_total = max(apply_rate_plan(rate_plan, room_total), los_floor)
 		if old_room_total:
@@ -1874,6 +1890,10 @@ def quote(
 	if meal_plan:
 		from kamra.folio import _meal_gst
 		mp = frappe.get_doc("Meal Plan", meal_plan)
+		if table is not None:
+			mp = frappe._dict(group_contracts.meal_prices(
+				group_contract["name"], group_contract.get("meal"), meal_plan, mp,
+				adults, group_contract.get("use")))
 		meal_total = billable_nights * meal_night_net(property, mp, adults, children,
 		                                              reading)
 		meal_tax = meal_total * _dec(_meal_gst(property, mp.code)) / Decimal(100)

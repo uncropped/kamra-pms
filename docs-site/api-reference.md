@@ -2568,6 +2568,9 @@ blacklisted phone always resolves to its profile) / create one.
 Optional auto room assignment,
 voucher applied, price computed by the engine.
 
+contract_use ("Double for one" or "Free") applies to a room of a group on
+a rate table (kamra.group_contracts).
+
 waitlist=1 parks the stay with no room and status Waitlist - for dates
 that are sold out or restricted; promote it later when a room frees.
 
@@ -2652,6 +2655,7 @@ total or group block rate with typed nights is refused.
 | `override_package` | no | `0` |
 | `package_override_reason` | no | `None` |
 | `child_ages` | no | `None` |
+| `contract_use` | no | `None` |
 
 ### `kamra.api.waitlist`
 
@@ -2773,6 +2777,10 @@ inside them. Blocked rooms with no guest stay held until the cutoff.
 
 `master_index` is the guests row whose room pays `master_pays` for the
 group (omit both, or pass `company`, for a company-paid group).
+`contract` is the group rate table (kamra.group_contracts) every room is
+priced from: omit it for the company's own, "" for none. `contract_meal`
+is one of its meals. A guests row's `use` is "Double for one" or "Free";
+free places the table gives are then filled up.
 `quotation_only` saves an Open group (a proposal): nothing is held or
 booked until the block is confirmed. Everything is checked before the
 group is made, so a refusal leaves nothing behind.
@@ -2794,6 +2802,8 @@ group is made, so a refusal leaves nothing behind.
 | `attrition_pct` | no | `0` |
 | `deposit_due` | no | `0` |
 | `quotation_only` | no | `0` |
+| `contract` | no | `None` |
+| `contract_meal` | no | `None` |
 
 ### `kamra.api.inventory_availability`
 
@@ -2950,6 +2960,8 @@ The price of a block before it is booked (New group booking).
 | `check_in_date` | yes |  |
 | `check_out_date` | yes |  |
 | `blocks` | yes |  |
+| `contract` | no | `None` |
+| `contract_meal` | no | `None` |
 
 ### `kamra.api.group_quotation`
 

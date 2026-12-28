@@ -348,6 +348,8 @@ export const APPS: AppDef[] = [
       { to: "/seasons", label: "Seasons", icon: CalendarDays },
       { to: "/rate-restrictions", label: "Stay restrictions", icon: CalendarDays,
         keywords: ["min stay", "max stay", "closed to arrival", "CTA", "CTD", "stop sell", "restriction", "LOS"] },
+      { to: "/group-rates", label: "Group rate tables", icon: Tags,
+        keywords: ["tour operator", "contract", "group prices", "DMC", "allotment", "free places"] },
       { to: "/packages", label: "Packages", icon: Package,
         keywords: ["holiday package", "pacote", "carnaval", "reveillon", "special offer", "feriado", "closed package"] },
       { to: "/guardrails", label: "Guardrails", icon: ShieldCheck },

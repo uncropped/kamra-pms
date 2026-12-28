@@ -1,0 +1,55 @@
+{
+ "actions": [],
+ "creation": "2026-12-28 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "label",
+  "meal_plan",
+  "price_per_adult",
+  "price_per_child"
+ ],
+ "fields": [
+  {
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "label": "Meal",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "meal_plan",
+   "fieldtype": "Link",
+   "label": "Billed as Meal Plan",
+   "options": "Meal Plan",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "price_per_adult",
+   "fieldtype": "Currency",
+   "label": "Price per Adult",
+   "in_list_view": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "price_per_child",
+   "fieldtype": "Currency",
+   "label": "Price per Child",
+   "in_list_view": 1,
+   "non_negative": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-28 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Kamra",
+ "name": "Group Contract Meal",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

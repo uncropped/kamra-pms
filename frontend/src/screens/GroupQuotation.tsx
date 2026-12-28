@@ -50,7 +50,7 @@ interface Quote {
     attrition_pct: number
     deposit_due: number
   }
-  prices: { rows: PriceRow[]; nights: number; before_tax: number; tax: number; levy: number; total: number }
+  prices: { rows: PriceRow[]; meal: { label: string; guests: number; before_tax: number; total: number } | null; nights: number; before_tax: number; tax: number; levy: number; total: number }
   issued_on: string
 }
 
@@ -146,9 +146,15 @@ export default function GroupQuotation() {
                 <td className="py-2 text-right font-medium">{money(r.total)}</td>
               </tr>
             ))}
+            {prices.meal && (
+              <tr className="border-b border-zinc-100">
+                <td colSpan={5} className="py-2 pr-2">{translate("{v0} for {v1} guest-nights", { v0: prices.meal.label, v1: String(prices.meal.guests) })}</td>
+                <td className="py-2 text-right font-medium">{money(prices.meal.total)}</td>
+              </tr>
+            )}
           </tbody>
           <tfoot>
-            <tr><td colSpan={5} className="pt-3 text-right text-zinc-500">{translate("Rooms before tax")}</td><td className="pt-3 text-right">{money(prices.before_tax)}</td></tr>
+            <tr><td colSpan={5} className="pt-3 text-right text-zinc-500">{translate(prices.meal ? "Total before tax" : "Rooms before tax")}</td><td className="pt-3 text-right">{money(prices.before_tax)}</td></tr>
             <tr><td colSpan={5} className="text-right text-zinc-500">{translate(p.tax_label)}</td><td className="text-right">{money(prices.tax)}</td></tr>
             {prices.levy > 0 && (
               <tr><td colSpan={5} className="text-right text-zinc-500">{translate("Room levy")}</td><td className="text-right">{money(prices.levy)}</td></tr>

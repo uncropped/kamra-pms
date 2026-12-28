@@ -496,6 +496,23 @@ the guests later. Groups live in **Front Desk → Group Booking** (the
 
 Rooms that can't be booked are listed with the reason; the rest are booked.
 
+### Groups on agreed prices
+
+A tour operator or company with fixed prices gets a table under **Revenue →
+Group rate tables** (Revenue Manager or Hotel Admin): per period and weekday,
+the price of a double, single, triple and a double used by one guest, plus the
+agreed meals per guest and how many paying guests earn a free single.
+
+Choose the company on a new group and its table is picked. Each room is then
+charged by its **Room use**. Seasons, demand, discounts, minimum stays and
+closed dates don't apply, and a night without a price is refused rather than
+sold at the normal price. The free singles are set when you book; if the guest
+list changes, **Correct it** on the group's **Rooms** tab sets them again.
+
+Changing a table doesn't change rooms already booked. The allotment and the
+cancellation terms are a note for the desk: Kamra doesn't hold rooms or charge
+fees from them.
+
 ## Run the group
 
 Click a group in the list to open it. **What to do next** at the top says

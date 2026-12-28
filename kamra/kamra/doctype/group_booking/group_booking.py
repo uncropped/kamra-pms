@@ -12,8 +12,16 @@ class GroupBooking(Document):
 		if not self.cutoff_date and self.check_in_date:
 			from kamra.group_blocks import default_cutoff
 			self.cutoff_date = default_cutoff(self.check_in_date)
+		# the company's agreed prices, unless the group has rates of its own
+		if not self.get("contract") and not self.flags.no_contract \
+				and not any(float(b.block_rate or 0) > 0 for b in self.blocks):
+			from kamra.group_contracts import contract_for
+			self.contract = contract_for(
+				self.property, self.company, self.check_in_date, self.check_out_date)
 
 	def validate(self):
+		from kamra.group_contracts import check_group
+		check_group(self)
 		# the block rate is billed (Reservation.agreed_rate), so setting or
 		# changing it is a rate decision on every write path, REST included
 		before = self.get_doc_before_save()

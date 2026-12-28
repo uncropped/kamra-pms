@@ -13,6 +13,7 @@ import { cur, fmtAmount } from "../lib/money"
 import { freeCounts, type RoomSales } from "../lib/roomsToSell"
 import { useT } from "../lib/i18n"
 import { Button } from "./ui/button"
+import { getGroupContracts, tableFor, type GroupContract } from "../lib/groupContracts"
 import PhoneInput from "./PhoneInput"
 
 /** New group booking (corporate, wedding, event), in the order the desk
@@ -34,14 +35,25 @@ interface Guest {
   phone: string
   /** everyone else staying in the room, separated by ; */
   others: string
+  /** how the room is used, for a group on a rate table ("" = by the names) */
+  use?: RoomUse | ""
   /** the guest's own nights inside the group's dates ("" = the group's dates) */
   check_in_date?: string
   check_out_date?: string
 }
+type RoomUse = "Double" | "Single" | "Triple" | "Double for one"
+const ROOM_USES: { value: RoomUse; adults: number }[] = [
+  { value: "Double", adults: 2 }, { value: "Single", adults: 1 },
+  { value: "Triple", adults: 3 }, { value: "Double for one", adults: 1 },
+]
 interface Prices {
+  /** the agreed meal of the group's rate table */
+  meal?: { label: string; guests: number; before_tax: number; total: number } | null
   rows: { room_type: string; room_type_name: string; rooms: number; room_nights: number;
           group_rate: boolean; rate: number; before_tax: number; tax: number; levy: number; total: number }[]
   nights: number
+  /** why the rate table can't price these nights */
+  missing?: string | null
   before_tax: number
   tax: number
   levy: number
@@ -145,6 +157,11 @@ export default function GroupBookingDialog(props: {
   const [result, setResult] = useState<Result | null>(null)
   const [prices, setPrices] = useState<Prices | null>(null)
   const [ownDates, setOwnDates] = useState(false)
+  const [tables, setTables] = useState<GroupContract[]>([])
+  // the rate table the desk chose; null = the company's own
+  const [tableChoice, setTableChoice] = useState<string | null>(null)
+  const [meal, setMeal] = useState("")
+  const [priceError, setPriceError] = useState<string | null>(null)
   const [contract, setContract] = useState({ deposit_due: "", attrition_pct: "", quotation_only: false })
   // the less common choices (group rate, rooms per night, deposit, shortfall) stay folded away
   const [more, setMore] = useState(false)
@@ -156,7 +173,15 @@ export default function GroupBookingDialog(props: {
         setBlocks([{ room_type: o.room_types[0]?.name ?? "", count: 1, rate: "", nightly: null }])
       })
       .catch((e) => setError(serverError(e)))
+    getGroupContracts().then((r) => setTables(r.contracts.filter((c) => !c.disabled))).catch(() => {})
   }, [])
+
+  // the tables this group may take: its company's, and those tied to no company
+  const company = g.payer === "company" ? g.company : ""
+  const offered = tables.filter((c) => !c.company || c.company === company)
+  const table = offered.find((c) => c.name === tableChoice)
+    ?? (tableChoice === "" ? undefined : tableFor(offered, company, g.check_in_date, g.check_out_date))
+  const tableMeal = table?.meals.some((m) => m.label === meal) ? meal : ""
 
   // the group's nights, for rooms per night and each guest's own dates
   const nights: string[] = []
@@ -172,10 +197,10 @@ export default function GroupBookingDialog(props: {
     .map((b) => ({
       room_type: b.room_type,
       rooms_blocked: peak(b),
-      block_rate: Number(b.rate) || 0,
+      block_rate: table ? 0 : Number(b.rate) || 0,
       nightly_counts: perNight(b) ? Object.fromEntries(nights.map((d) => [d, b.nightly?.[d] ?? 0])) : undefined,
     }))
-  const blockKey = JSON.stringify([blockPayload, g.check_in_date, g.check_out_date])
+  const blockKey = JSON.stringify([blockPayload, g.check_in_date, g.check_out_date, table?.name, tableMeal])
 
   // what the block costs, priced by the server as the quotation will be
   useEffect(() => {
@@ -186,7 +211,15 @@ export default function GroupBookingDialog(props: {
         check_in_date: g.check_in_date,
         check_out_date: g.check_out_date,
         blocks: blockPayload,
-      }).then(setPrices).catch(() => setPrices(null))
+        contract: table?.name,
+        contract_meal: tableMeal || undefined,
+      }).then((p) => {
+        setPrices(p)
+        setPriceError(p.missing ?? null)
+      }).catch((e) => {
+        setPrices(null)
+        setPriceError(table ? serverError(e) : null)
+      })
     }, 400)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -251,7 +284,7 @@ export default function GroupBookingDialog(props: {
     g.check_in_date >= today &&
     g.check_out_date > g.check_in_date &&
     (byMain || g.company)
-  const step2Ok = total > 0 && blocks.every((b) => b.room_type && peak(b) > 0) && !shortTypes.length
+  const step2Ok = total > 0 && blocks.every((b) => b.room_type && peak(b) > 0) && !shortTypes.length && !(table && priceError)
   const masterNamed = !!rooming[masterKey]?.guest_name.trim() && slots.some((s) => s.key === masterKey)
   const step3Ok = (!byMain || masterNamed) && !shortTypes.length
   const stepOk = [step1Ok, step2Ok, step3Ok][step - 1]
@@ -269,6 +302,15 @@ export default function GroupBookingDialog(props: {
     setBlocks((bs) => bs.map((b, j) => (j === i ? { ...b, ...patch } : b)))
   const setGuest = (key: string, patch: Partial<Guest>) =>
     setRooming((r) => ({ ...r, [key]: { ...(r[key] ?? { guest_name: "", phone: "", others: "" }), ...patch } }))
+
+  // on a rate table the room's use sets its price: two guests unless the desk
+  // or the names say otherwise
+  const useOf = (key: string): RoomUse => {
+    const row = rooming[key]
+    if (row?.use) return row.use
+    const others = (row?.others ?? "").split(";").filter((x) => x.trim()).length
+    return others >= 2 ? "Triple" : "Double"
+  }
 
   function next() {
     // the main guest fills the first room of the rooming list by default
@@ -351,6 +393,10 @@ export default function GroupBookingDialog(props: {
       guest_name: rooming[s.key].guest_name.trim(),
       phone: rooming[s.key].phone || undefined,
       others: rooming[s.key].others?.trim() || undefined,
+      ...(table ? {
+        adults: ROOM_USES.find((u) => u.value === useOf(s.key))?.adults,
+        use: useOf(s.key) === "Double for one" ? "Double for one" : undefined,
+      } : {}),
       check_in_date: datesOn ? rooming[s.key].check_in_date || s.auto.ci : undefined,
       check_out_date: datesOn ? rooming[s.key].check_out_date || s.auto.co : undefined,
     }))
@@ -369,6 +415,8 @@ export default function GroupBookingDialog(props: {
         quotation_only: quotationOnly ? 1 : 0,
         phone: g.phone || undefined,
         company: byMain ? undefined : g.company,
+        contract: table?.name ?? "",
+        contract_meal: tableMeal || undefined,
         ...(byMain ? { master_index: Math.max(0, masterIndex), master_pays: pays } : {}),
       })
       setResult(out)
@@ -498,6 +546,26 @@ export default function GroupBookingDialog(props: {
                   </select>
                 </label>
               )}
+              {offered.length > 0 && (
+                <label className="block">
+                  <span className="mb-1 block text-sm font-medium text-zinc-600">{t("Group rate table")}</span>
+                  <select className={inputCls} value={table?.name ?? ""} onChange={(e) => setTableChoice(e.target.value)}>
+                    <option value="">{t("None: normal prices")}</option>
+                    {offered.map((c) => <option key={c.name} value={c.name}>{c.contract_name}</option>)}
+                  </select>
+                </label>
+              )}
+              {offered.length > 0 && (table && table.meals.length > 0 ? (
+                <label className="block">
+                  <span className="mb-1 block text-sm font-medium text-zinc-600">{t("Agreed meal")}</span>
+                  <select className={inputCls} value={tableMeal} onChange={(e) => setMeal(e.target.value)}>
+                    <option value="">{t("None")}</option>
+                    {table.meals.map((m) => (
+                      <option key={m.label} value={m.label}>{`${m.label} · ${money(m.price_per_adult)}`}</option>
+                    ))}
+                  </select>
+                </label>
+              ) : <div />)}
               <label className="block">
                 <span className="mb-1 block text-sm font-medium text-zinc-600">{byMain ? t("Main guest") : t("Contact name")}</span>
                 <input className={inputCls} value={g.guest_name} onChange={(e) => setG({ ...g, guest_name: e.target.value })} />
@@ -528,7 +596,7 @@ export default function GroupBookingDialog(props: {
                       <input type="number" min={1} className={inputCls} value={b.count} disabled={!!perNight(b)}
                         onChange={(e) => setBlock(i, { count: Math.max(0, Number(e.target.value) || 0) })} />
                     </label>
-                    {more || b.rate ? (
+                    {!table && (more || b.rate) ? (
                       <label className="block">
                         <span className="mb-1 block text-xs text-zinc-500">{t("Group rate / night")}</span>
                         <input type="number" min={0} className={inputCls} value={b.rate} placeholder={t("Normal price")}
@@ -570,6 +638,14 @@ export default function GroupBookingDialog(props: {
                   </div>
                 )
               })}
+              {table && (
+                <p className="rounded-lg bg-zinc-50 px-3 py-2 text-xs text-zinc-600">
+                  {t("Priced from {v0}, counted here with two guests in each room. Single and triple rooms follow in the next step.", { v0: table.contract_name })}
+                </p>
+              )}
+              {table && priceError && (
+                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{priceError}</p>
+              )}
               <div className="flex flex-wrap items-center gap-3">
                 <Button variant="outline" onClick={() =>
                   setBlocks((bs) => [...bs, { room_type: options?.room_types[0]?.name ?? "", count: 1, rate: "", nightly: null }])}>
@@ -644,6 +720,7 @@ export default function GroupBookingDialog(props: {
                   <tr className="text-left text-xs text-zinc-500">
                     <th className="py-1 pr-2 font-medium">#</th>
                     <th className="py-1 pr-2 font-medium">{t("Room type")}</th>
+                    {table && <th className="py-1 pr-2 font-medium">{t("Room use")}</th>}
                     <th className="py-1 pr-2 font-medium">{t("Guest")}</th>
                     <th className="py-1 pr-2 font-medium">{t("Phone")}</th>
                     {byMain && <th className="py-1 font-medium">{t("Main room")}</th>}
@@ -654,6 +731,14 @@ export default function GroupBookingDialog(props: {
                     <tr key={s.key} className="border-t border-zinc-100">
                       <td className="py-1 pr-2 text-zinc-400">{i + 1}</td>
                       <td className="py-1 pr-2 whitespace-nowrap">{typeName(s.room_type)}</td>
+                      {table && (
+                        <td className="py-1 pr-2">
+                          <select className={`${inputCls} w-36 py-1`} aria-label={t("Room use for room {n}", { n: String(i + 1) })}
+                            value={useOf(s.key)} onChange={(e) => setGuest(s.key, { use: e.target.value as RoomUse })}>
+                            {ROOM_USES.map((u) => <option key={u.value} value={u.value}>{t(u.value)}</option>)}
+                          </select>
+                        </td>
+                      )}
                       <td className="py-1 pr-2">
                         <input className={`${inputCls} py-1`} aria-label={t("Guest for room {n}", { n: String(i + 1) })}
                           placeholder={t("Empty = name later")}
@@ -692,6 +777,11 @@ export default function GroupBookingDialog(props: {
                   ))}
                 </tbody>
               </table>
+              {table && table.free_place_every > 0 && (
+                <p className="text-xs text-zinc-500">
+                  {t("One single room is free for every {n} guests who pay. Kamra sets the free rooms when you book.", { n: String(table.free_place_every) })}
+                </p>
+              )}
               <p className="text-xs text-zinc-500">
                 {t("{n} of {total} room(s) named.", { n: String(named.length), total: String(total) })}
                 {byMain && !masterNamed && ` ${t("Name the main room's guest to continue.")}`}
@@ -724,6 +814,12 @@ export default function GroupBookingDialog(props: {
                         <td className="py-1 text-right">{money(r.total)}</td>
                       </tr>
                     ))}
+                    {prices.meal && (
+                      <tr className="border-t border-zinc-100">
+                        <td colSpan={3} className="py-1 pr-2">{t("{v0} for {v1} guest-nights", { v0: prices.meal.label, v1: String(prices.meal.guests) })}</td>
+                        <td className="py-1 text-right">{money(prices.meal.total)}</td>
+                      </tr>
+                    )}
                     <tr className="border-t border-zinc-200 font-semibold">
                       <td colSpan={3} className="py-1 pr-2 text-right">{t("Rooms total (with tax)")}</td>
                       <td className="py-1 text-right">{money(prices.total)}</td>
@@ -731,6 +827,7 @@ export default function GroupBookingDialog(props: {
                   </tbody>
                 </table>
               )}
+              {table && <p className="text-xs text-zinc-500">{t("Counted with two guests in every room. Each booked room is charged by its own use, and the free places come off.")}</p>}
               <button type="button" className="text-sm font-medium text-brand-700 hover:underline" onClick={() => setMore((m) => !m)}>
                 {more ? t("Fewer options") : t("More options: deposit, rooms they can give back free")}
               </button>

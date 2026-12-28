@@ -17,6 +17,7 @@ import { CardNetworkPicker } from "./CardNetworkPicker"
 import { cardProblem, isCard } from "../lib/cardNetwork"
 import { changeGroupMode, groupPaymentDetails, type GroupPayment } from "../lib/groupPayment"
 import { isCash } from "../lib/splitPayment"
+import { getGroupContracts, type GroupContract } from "../lib/groupContracts"
 
 /** One group, in the order the desk works it. A "What to do next" box
  *  follows the group's stage (quotation, before arrival, arrival day, in
@@ -36,6 +37,9 @@ interface PickupRow {
 }
 interface Guest {
   name: string
+  adults: number
+  group_contract: string | null
+  contract_use: string | null
   guest_name: string
   phone: string | null
   room_type: string
@@ -67,6 +71,12 @@ interface Detail {
     group_type: string | null
     master_reservation: string | null
     master_pays: string | null
+    /** the rate table its rooms are priced from */
+    contract: string | null
+    contract_name: string | null
+    contract_meal: string | null
+    free_places: { every: number; guests: number; earned: number; given: number } | null
+    contract_missing: string | null
     in_house: number
     /** rooms the group has: the block, or its bookings where there is none */
     rooms_total: number
@@ -204,6 +214,11 @@ export default function GroupControl({
   const [newDates, setNewDates] = useState({ check_in_date: "", check_out_date: "" })
   const [notice, setNotice] = useState<string | null>(null)
   const namesDirty = useRef(false)
+  const [tables, setTables] = useState<GroupContract[]>([])
+  const [table, setTable] = useState({ contract: "", meal: "" })
+  useEffect(() => {
+    getGroupContracts().then((r) => setTables(r.contracts)).catch(() => {})
+  }, [])
 
   const load = useCallback(() => {
     call<Detail>("kamra.api.group_detail", { group_booking: name })
@@ -225,6 +240,7 @@ export default function GroupControl({
           })),
         )
         setCutoff(r.group.cutoff_date ?? "")
+        setTable({ contract: r.group.contract ?? "", meal: r.group.contract_meal ?? "" })
         setTerms({
           attrition_pct: r.group.attrition_pct ? String(r.group.attrition_pct) : "",
           deposit_due: r.group.deposit_due ? String(r.group.deposit_due) : "",
@@ -764,6 +780,23 @@ export default function GroupControl({
                       {(r.check_in_date !== g.check_in_date || r.check_out_date !== g.check_out_date) && (
                         <div className="text-xs text-zinc-500">{r.check_in_date.slice(5)} → {r.check_out_date.slice(5)}</div>
                       )}
+                      {r.group_contract && (r.adults === 1 && active(r) ? (
+                        <select className="mt-0.5 rounded-lg border border-zinc-200 px-1 py-0.5 text-xs" disabled={busy}
+                          aria-label={translate("Room use for {v0}", { v0: r.guest_name })} value={r.contract_use ?? ""}
+                          onChange={(e) => {
+                            const use = e.target.value
+                            act(() => call("kamra.group_contracts.set_room_use", { reservation: r.name, use }))
+                          }}>
+                          <option value="">{translate("Single")}</option>
+                          <option value="Double for one">{translate("Double for one")}</option>
+                          <option value="Free">{translate("Free")}</option>
+                        </select>
+                      ) : (
+                        <div className="text-xs text-zinc-500">
+                          {translate(r.adults === 1 ? r.contract_use || "Single" : r.adults === 2 ? "Double" : "Triple")}
+                        </div>
+                      ))}
+                      {r.group_contract && <div className="text-xs text-zinc-500">{inr(r.amount)}</div>}
                     </td>
                     <td className="py-2 pr-3">
                       <Badge tone={STATUS_TONE[r.status] ?? "zinc"}>{translate(r.status)}</Badge>
@@ -830,6 +863,53 @@ export default function GroupControl({
       {/* ------------------------------ ROOMS ------------------------------ */}
       {shownTab === "rooms" && (
         <div className="space-y-4">
+          {(g.contract || tables.length > 0) && (
+            <div>
+              <h3 className={sectionTitle}>{translate("Group rate table")}</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <select className={inputSm} aria-label={translate("Group rate table")} value={table.contract} disabled={!d.can_set_rate || busy}
+                  onChange={(e) => setTable({ contract: e.target.value, meal: "" })}>
+                  <option value="">{translate("None: normal prices")}</option>
+                  {tables.filter((c) => c.name === g.contract || (!c.disabled && (!c.company || c.company === g.company)))
+                    .map((c) => <option key={c.name} value={c.name}>{c.contract_name}</option>)}
+                </select>
+                {(tables.find((c) => c.name === table.contract)?.meals.length ?? 0) > 0 && (
+                  <select className={inputSm} aria-label={translate("Agreed meal")} value={table.meal} disabled={!d.can_set_rate || busy}
+                    onChange={(e) => setTable({ ...table, meal: e.target.value })}>
+                    <option value="">{translate("No meal on top")}</option>
+                    {tables.find((c) => c.name === table.contract)?.meals.map((m) => (
+                      <option key={m.label} value={m.label}>{`${m.label} · ${inr(m.price_per_adult)}`}</option>
+                    ))}
+                  </select>
+                )}
+                {(table.contract !== (g.contract ?? "") || table.meal !== (g.contract_meal ?? "")) && (
+                  <Button disabled={busy} onClick={() => {
+                    if (!confirm(translate("Price every room still to arrive from this table?"))) return
+                    act(async () => {
+                      const out = await call<{ changed: string[] }>("kamra.group_contracts.set_group_contract", {
+                        group_booking: name, contract: table.contract || null, contract_meal: table.meal || null,
+                      })
+                      setNotice(translate("{v0} room(s) priced again.", { v0: String(out.changed.length) }))
+                    })
+                  }}>{translate("Use this table")}</Button>
+                )}
+              </div>
+              {g.contract_missing && <p className="mt-1 text-xs text-rose-600">{g.contract_missing}</p>}
+              {g.free_places && g.free_places.every > 0 && (
+                <p className={`mt-1 text-xs ${g.free_places.earned !== g.free_places.given ? "text-amber-700" : "text-zinc-500"}`}>
+                  {translate("Free single rooms: {v0} given, {v1} due for {v2} guests.", {
+                    v0: String(g.free_places.given), v1: String(g.free_places.earned), v2: String(g.free_places.guests),
+                  })}
+                  {g.free_places.earned !== g.free_places.given && (
+                    <button type="button" className="ml-2 font-medium text-brand-700 hover:underline" disabled={busy}
+                      onClick={() => act(() => call("kamra.group_contracts.set_free_places", { group_booking: name }))}>
+                      {translate("Correct it")}
+                    </button>
+                  )}
+                </p>
+              )}
+            </div>
+          )}
           <div>
             <h3 className={sectionTitle}>{translate("Rooms kept for this group")}</h3>
             <div className="space-y-2">
@@ -852,13 +932,13 @@ export default function GroupControl({
                       <input type="number" min={0} className={`${inputSm} w-20`} value={b.rooms_blocked}
                         onChange={(e) => setBlocks((bs) => bs.map((x, j) => (j === i ? { ...x, rooms_blocked: e.target.value } : x)))} />
                     </label>
-                    <label className="flex items-center gap-1 text-xs text-zinc-500">
+                    {!g.contract && <label className="flex items-center gap-1 text-xs text-zinc-500">
                       {translate("Group rate / night")}
                       <input type="number" min={0} className={`${inputSm} w-28`} placeholder={translate("Normal price")} value={b.block_rate}
                         disabled={!d.can_set_rate}
                         title={d.can_set_rate ? undefined : translate("Only a Revenue Manager or Hotel Admin can set a group rate.")}
                         onChange={(e) => setBlocks((bs) => bs.map((x, j) => (j === i ? { ...x, block_rate: e.target.value } : x)))} />
-                    </label>
+                    </label>}
                     {p && (
                       <div className="flex min-w-40 flex-1 items-center gap-2">
                         <div className="h-2 flex-1 overflow-hidden rounded-full bg-zinc-100">

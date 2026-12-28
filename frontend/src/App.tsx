@@ -74,6 +74,7 @@ const Inventory = lazy(() => import("./screens/Inventory"))
 const AccountingExport = lazy(() => import("./screens/AccountingExport"))
 const Payables = lazy(() => import("./screens/Payables"))
 const CashForecast = lazy(() => import("./screens/CashForecast"))
+const GroupRates = lazy(() => import("./screens/GroupRates"))
 const GuestLevies = lazy(() => import("./screens/GuestLevies"))
 const ManagementBooks = lazy(() => import("./screens/ManagementBooks"))
 const VoidAllowanceReport = lazy(() => import("./screens/VoidAllowanceReport"))
@@ -278,6 +279,7 @@ export default function App() {
             path="rate-restrictions"
             element={<ConfiguredScreen config="rateRestrictionsConfig" />}
           />
+          <Route path="group-rates" element={<GroupRates />} />
           <Route
             path="packages"
             element={<ConfiguredScreen config="holidayPackagesConfig" />}

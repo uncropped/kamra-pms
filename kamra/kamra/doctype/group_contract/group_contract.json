@@ -1,0 +1,165 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-28 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "property",
+  "contract_name",
+  "company",
+  "column_break_a",
+  "included_meal_plan",
+  "free_place_every",
+  "disabled",
+  "sb_rates",
+  "rates",
+  "sb_meals",
+  "meals",
+  "sb_terms",
+  "terms"
+ ],
+ "fields": [
+  {
+   "fieldname": "property",
+   "fieldtype": "Link",
+   "label": "Property",
+   "options": "Property",
+   "reqd": 1
+  },
+  {
+   "fieldname": "contract_name",
+   "fieldtype": "Data",
+   "label": "Name",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Corporate Account",
+   "in_list_view": 1,
+   "description": "Groups booked for this company take these prices. Blank: chosen by hand on the group."
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "included_meal_plan",
+   "fieldtype": "Link",
+   "label": "Meals in the Room Price",
+   "options": "Meal Plan",
+   "description": "Already in the prices below, for example breakfast. Never charged on top."
+  },
+  {
+   "fieldname": "free_place_every",
+   "fieldtype": "Int",
+   "label": "One Free Single per Paying Guests",
+   "non_negative": 1,
+   "description": "20 = one single room free, with its meals, for every 20 guests who pay. 0 = no free places."
+  },
+  {
+   "fieldname": "disabled",
+   "fieldtype": "Check",
+   "label": "Disabled"
+  },
+  {
+   "fieldname": "sb_rates",
+   "fieldtype": "Section Break",
+   "label": "Prices per Room and Night"
+  },
+  {
+   "fieldname": "rates",
+   "fieldtype": "Table",
+   "label": "Prices",
+   "options": "Group Contract Rate"
+  },
+  {
+   "fieldname": "sb_meals",
+   "fieldtype": "Section Break",
+   "label": "Meals on Top"
+  },
+  {
+   "fieldname": "meals",
+   "fieldtype": "Table",
+   "label": "Meals",
+   "options": "Group Contract Meal"
+  },
+  {
+   "fieldname": "sb_terms",
+   "fieldtype": "Section Break",
+   "label": "Terms"
+  },
+  {
+   "fieldname": "terms",
+   "fieldtype": "Small Text",
+   "label": "Terms",
+   "description": "Allotment, release, cancellation and anything else agreed. For the desk to read; Kamra does not act on it."
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-28 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Kamra",
+ "name": "Group Contract",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Hotel Admin",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Front Desk"
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Revenue Manager",
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Kamra Agent"
+  }
+ ],
+ "search_fields": "contract_name,company",
+ "show_title_field_in_link": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "contract_name"
+}
