@@ -123,20 +123,29 @@ def _walk_in_tax(fac, price: float, treatment=None) -> tuple[float, float, float
 	them; the rounding is the bill's own rounding line, kept apart so the
 	receipt's tax is the tax. So a walk-in pays what an in-house guest is billed."""
 	from kamra.api import _resolve_charge_gst
+	charge_type, label, rate = _visit_charge(fac, treatment)
+	return bill_tax(fac.property, charge_type, label, price,
+	                _resolve_charge_gst(fac.property, charge_type, label, 0, rate))
+
+
+def bill_tax(property: str, charge_type: str, label: str, price: float,
+             gst_rate: float) -> tuple[float, float, float]:
+	"""(net, tax, rounding) a guest's bill has for one `price` line at `gst_rate`,
+	the levy included where extras carry one; for money taken off a bill. The
+	tax is inside `price` where price lists include it, on top elsewhere."""
 	from kamra.folio import _recalculate, add_extra_lines
 	from kamra.ledger import calc_digits
 	from kamra.localization import list_prices_include_tax
-	charge_type, label, rate = _visit_charge(fac, treatment)
-	bill = frappe.get_doc({"doctype": "Folio", "property": fac.property, "folio_type": "House"})
+	tax_in = list_prices_include_tax(property)
+	bill = frappe.get_doc({"doctype": "Folio", "property": property, "folio_type": "House"})
 	add_extra_lines(bill, {
 		"posting_date": nowdate(), "charge_type": charge_type, "description": label,
-		"qty": 1, "rate": price, "amount": price,
-		"gst_rate": _resolve_charge_gst(fac.property, charge_type, label, 0, rate),
-	}, levy=1, tax_included=list_prices_include_tax(fac.property))
+		"qty": 1, "rate": price, "amount": price, "gst_rate": gst_rate,
+	}, levy=1, tax_included=tax_in)
 	_recalculate(bill)
-	digits = calc_digits(fac.property)
+	digits = calc_digits(property)
 	rounding = flt(bill.get("rounding_adjustment"), digits)
-	net = flt(bill.charges[0].amount, digits) if list_prices_include_tax(fac.property) else price
+	net = flt(bill.charges[0].amount, digits) if tax_in else price
 	return net, flt(bill.grand_total - rounding - net, digits), rounding
 
 
@@ -171,10 +180,12 @@ def _counted_from(starts_on, limit_per: str | None, today):
 	return None
 
 
-def visits_left(membership: str, plan, starts_on, visits_used, today=None) -> int | None:
+def visits_left(membership: str, plan, starts_on, visits_used, today=None,
+                customer: str | None = None) -> int | None:
 	"""Visits the limit still allows today; None without a limit. `plan` has
-	visit_limit, limit_per and limited_facility (the one facility the limit
-	counts: the plan's others stay unlimited)."""
+	the PLAN_LIMIT fields; limited_facility is the one facility the limit counts,
+	the plan's others stay unlimited. Where each person of a family plan has the
+	limit (per_person), `visits_used` and `customer` are that person's."""
 	limit = cint(plan.visit_limit) if plan else 0
 	if not limit:
 		return None
@@ -186,10 +197,12 @@ def visits_left(membership: str, plan, starts_on, visits_used, today=None) -> in
 		filters["started_at"] = [">=", f"{since} 00:00:00"]
 	if plan.limited_facility:
 		filters["facility"] = plan.limited_facility
+	if customer and per_person(plan):
+		filters["customer"] = customer
 	return max(limit - frappe.db.count("Recreation Visit", filters), 0)
 
 
-PLAN_LIMIT = ["visit_limit", "limit_per", "limited_facility"]
+PLAN_LIMIT = ["visit_limit", "limit_per", "limited_facility", "members_allowed", "visit_limit_per"]
 
 
 def plans_info(plans) -> dict:
@@ -231,7 +244,9 @@ def _covering(customer: str, facility, today: str):
 		if opens and facility.name not in opens:
 			continue
 		counted = plan.limited_facility in (None, "", facility.name)
-		if counted and visits_left(row.name, plan, row.starts_on, row.visits_used, today) == 0:
+		used = (person_visits(customer, [row.name]).get(row.name, 0) if per_person(plan)
+		        else row.visits_used)
+		if counted and visits_left(row.name, plan, row.starts_on, used, today, customer) == 0:
 			continue
 		best.append((0 if opens else 1, str(row.ends_on), row.name, row))
 	return min(best)[3] if best else None
@@ -261,7 +276,7 @@ def desk(property: str) -> dict:
 	plans = frappe.get_all(
 		"Recreation Plan", filters={"property": property},
 		fields=["name", "plan_name", "facility", "period", "period_count", "price",
-		        *PLAN_LIMIT, "members_allowed"],
+		        *PLAN_LIMIT],
 		order_by="plan_name asc")
 	for row in plans:
 		row["facilities"] = plan_facilities(row.name)
@@ -310,7 +325,8 @@ def save_facility(property: str, facility_name: str, category: str = "Gym",
 def save_plan(property: str, plan_name: str, period: str = "Month",
               price: float = 0, visit_limit: int = 0,
               facility: str | None = None, name: str | None = None,
-              facilities=None, members_allowed: int = 0, period_count: int = 1,
+              facilities=None, members_allowed: int = 0,
+              visit_limit_per: str = "Each person", period_count: int = 1,
               limit_per: str | None = None, limited_facility: str | None = None) -> dict:
 	"""`facilities` (a list) is the access the plan gives: those facilities
 	only. Leave it and `facility` blank for every facility. The plan lasts
@@ -341,6 +357,7 @@ def save_plan(property: str, plan_name: str, period: str = "Month",
 		"limit_per": limit_per or None,
 		"limited_facility": limited_facility or None,
 		"members_allowed": max(0, cint(members_allowed)),
+		"visit_limit_per": visit_limit_per if visit_limit_per in ("Each person", "Whole family") else "Each person",
 		"facility": None,
 		"facilities": [{"facility": f} for f in picked],
 	}
@@ -390,15 +407,20 @@ def _take(property: str, amount: float, mode: str, reference: str) -> None:
 @require_roles(*DESK, scope={"customer": "Recreation Customer", "plan": "Recreation Plan"})
 def sell_membership(customer: str, plan: str, starts_on: str | None = None,
                     paid: int = 1, mode: str = "Cash", voucher_code: str | None = None,
-                    company: str | None = None, members=None) -> dict:
-	"""`voucher_code` takes a Discount Voucher off the plan's price.
+                    company: str | None = None, members=None, discount: float = 0,
+                    discount_type: str = "Amount", discount_reason: str | None = None) -> dict:
+	"""`voucher_code` takes a Discount Voucher off the plan's price. Or
+	`discount` (an amount, or a percent with `discount_type` Percent) is
+	typed in at the desk, with a `discount_reason`, by staff allowed to
+	give one (Recreation Membership: Give discount).
 	`company` (a Corporate Account, Hotel Admin only) bills the membership
 	to the company's account instead of the desk taking money. `members`
 	(customers) share a family plan's visits with the holder."""
 	if isinstance(members, str):
 		members = frappe.parse_json(members or "[]")
 	return _sell(customer, plan, starts_on, paid, mode, voucher_code=voucher_code,
-	             company=company, members=members)
+	             company=company, members=members,
+	             typed=(flt(discount), discount_type, discount_reason) if flt(discount) else None)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -415,13 +437,18 @@ def renew_membership(membership: str, paid: int = 1, mode: str = "Cash") -> dict
 
 
 def _sell(customer, plan, starts_on, paid, mode, renewed_from=None, voucher_code=None,
-          company=None, members=None) -> dict:
+          company=None, members=None, typed=None) -> dict:
 	plan_doc = frappe.get_doc("Recreation Plan", plan)
 	cust = frappe.get_doc("Recreation Customer", customer)
 	if cust.property != plan_doc.property:
 		frappe.throw(_("That customer is not at this property."))
 	family = _family_rows(plan_doc, customer, members)
 	voucher, discount = _plan_discount(plan_doc.property, voucher_code, flt(plan_doc.price))
+	reason = None
+	if typed:
+		if voucher:
+			frappe.throw(_("Use a voucher or type a discount, not both."))
+		discount, reason = _typed_discount(plan_doc.property, flt(plan_doc.price), *typed)
 	if company:
 		_assert_may_bill_company(company)
 		paid, mode = 1, "Company account"
@@ -445,6 +472,7 @@ def _sell(customer, plan, starts_on, paid, mode, renewed_from=None, voucher_code
 		"members": family,
 		"voucher": voucher,
 		"discount": discount,
+		"discount_reason": reason,
 		"company": company or None,
 	}).insert()
 	if voucher:
@@ -562,8 +590,10 @@ def _memberships(customer: str, facility: str | None = None) -> list[dict]:
 		        "visits_used", "frozen_on", "customer", "customer_name", "company"],
 		order_by="ends_on desc")
 	plans = plans_info(m.plan for m in rows)
+	mine = person_visits(customer, [m.name for m in rows if m.plan in plans and per_person(plans[m.plan][0])])
 	for m in rows:
 		limit, opens = plans.get(m.plan, (None, []))
+		used = mine.get(m.name, 0) if limit and per_person(limit) else m.visits_used
 		for f in opens:
 			if f not in names:
 				names[f] = frappe.db.get_value("Recreation Facility", f, "facility_name")
@@ -571,7 +601,7 @@ def _memberships(customer: str, facility: str | None = None) -> list[dict]:
 			"name": m.name, "plan_name": m.plan_name, "status": m.status,
 			"starts_on": str(m.starts_on), "ends_on": str(m.ends_on),
 			"frozen_on": str(m.frozen_on) if m.frozen_on else None,
-			"visits_left": visits_left(m.name, limit, m.starts_on, m.visits_used),
+			"visits_left": visits_left(m.name, limit, m.starts_on, used, customer=customer),
 			"facilities": [names[f] for f in opens],
 			"opens_here": (not opens or facility in opens) if facility else None,
 			**_family_and_company(m, customer),
@@ -816,6 +846,8 @@ def revenue(property: str, date: str | None = None) -> dict:
 	"""What the desk took on one day: folio, cash and membership fees.
 	Cash and membership fees are operational totals. Folio amounts are
 	also on the guest bill."""
+	from kamra.ledger import calc_digits
+	digits = calc_digits(property)
 	day = str(getdate(date or nowdate()))
 	start = get_datetime(f"{day} 00:00:00")
 	end = get_datetime(f"{day} 23:59:59")
@@ -834,7 +866,7 @@ def revenue(property: str, date: str | None = None) -> dict:
 		elif row.payment_mode == "Cash":
 			out["cash"] += float(row.amount or 0)
 	out["membership"] = sum(float(m.amount or 0) for m in memberships)
-	out["total"] = round(out["folio"] + out["cash"] + out["membership"], 2)
+	out["total"] = round(out["folio"] + out["cash"] + out["membership"], digits)
 	return out
 
 
@@ -1224,6 +1256,8 @@ def report(property: str, from_date: str | None = None, to_date: str | None = No
 	"""Attendance, memberships, revenue by facility and by customer type,
 	and hotel-guest against outside use, for a date range (default: this
 	month so far)."""
+	from kamra.ledger import calc_digits
+	digits = calc_digits(property)
 	from kamra.authz import assert_property_access
 	assert_property_access(property)
 	end = getdate(to_date or nowdate())
@@ -1270,14 +1304,14 @@ def report(property: str, from_date: str | None = None, to_date: str | None = No
 		"property": property, "status": ["in", ["Active", "Expired"]], "ends_on": ["<", today]})
 	expiring = _expiring(property)
 	for f in by_facility.values():
-		f["revenue"] = round(f["revenue"], 2)
+		f["revenue"] = round(f["revenue"], digits)
 	return {
 		"from_date": str(start), "to_date": str(end),
 		"attendance": {"total": len(visits), "by_day": dict(sorted(by_day.items()))},
 		"by_facility": by_facility,
 		"use": use,
-		"revenue": {**{k: round(v, 2) for k, v in revenue.items()},
-		            "external_total": round(revenue["external"] + revenue["membership"], 2)},
+		"revenue": {**{k: round(v, digits) for k, v in revenue.items()},
+		            "external_total": round(revenue["external"] + revenue["membership"], digits)},
 		"memberships": {"active": active, "expired": expired, "expiring_soon": expiring},
 	}
 
@@ -1329,11 +1363,13 @@ def membership_ledger(customer: str) -> dict:
 				row["visits_left"] = max(limits[v.membership] - used[v.membership], 0)
 		rows.append(row)
 	rows.sort(key=lambda r: r["at"])
-	charged = round(sum(r["charged"] for r in rows), 2)
-	paid = round(sum(r["paid"] for r in rows), 2)
+	from kamra.ledger import calc_digits
+	digits = calc_digits(cust.property)
+	charged = round(sum(r["charged"] for r in rows), digits)
+	paid = round(sum(r["paid"] for r in rows), digits)
 	return {"customer": cust.name, "full_name": cust.full_name, "entries": rows,
 	        "memberships": _memberships(customer),
-	        "charged": charged, "paid": paid, "owed": round(charged - paid, 2)}
+	        "charged": charged, "paid": paid, "owed": round(charged - paid, digits)}
 
 
 # ── Spa: categories, packages, add-ons; therapists' hours (#877) ─────────────
@@ -1588,7 +1624,8 @@ def free_times(start: datetime, last: datetime, length: timedelta, capacity: int
 
 # ── Family and corporate memberships, transfers, discounts (#877) ────────────
 # A family plan (members_allowed > 1) covers named customers besides the
-# holder. They share one membership: the same dates and one visit count.
+# holder. They share one membership and its dates; the plan's visit limit
+# is each person's or the whole family's (per_person).
 # A corporate membership is billed to a Corporate Account's city ledger
 # like a company's bill from the restaurant. A transfer gives the
 # membership to another customer, manager only, and goes in its history.
@@ -1633,12 +1670,50 @@ def _plan_discount(property: str, code: str | None, price: float) -> tuple[str |
 	voucher's dates, use limit and active flag apply; a minimum of nights
 	does not mean anything here, so a voucher that asks for more than one
 	night is refused."""
+	from kamra.ledger import calc_digits
+	digits = calc_digits(property)
 	if not (code or "").strip():
 		return None, 0.0
 	from kamra.pricing import validate_voucher
 	v = validate_voucher(property, code, 1)
 	off = price * flt(v.value) / 100 if v.discount_type == "Percent" else flt(v.value)
-	return v.name, round(min(max(off, 0), price), 2)
+	return v.name, round(min(max(off, 0), price), digits)
+
+
+def _typed_discount(property: str, price: float, value: float, kind: str,
+                    reason: str | None) -> tuple[float, str]:
+	"""A discount typed in at the desk, no voucher: (amount off, reason).
+	Only staff with Recreation Membership: Give discount, never an AI
+	agent, and always with a reason; never more than the price."""
+	from kamra.ledger import calc_digits
+	if not frappe.has_permission("Recreation Membership", "give_discount") or frappe.flags.kamra_agent_call:
+		frappe.throw(_("You are not allowed to give a discount."), frappe.PermissionError)
+	reason = (reason or "").strip()
+	if not reason:
+		frappe.throw(_("Say why you are giving the discount."))
+	if value < 0 or kind not in ("Amount", "Percent") or (kind == "Percent" and value > 100):
+		frappe.throw(_("That discount is not valid."))
+	off = price * value / 100 if kind == "Percent" else value
+	if off > price:
+		frappe.throw(_("The discount is more than the price."))
+	return round(off, calc_digits(property)), reason[:140]
+
+
+def per_person(plan) -> bool:
+	"""A family plan (members_allowed > 1) set to count visits for "Each
+	person": each member has the visit limit to themselves. "Whole family"
+	(plans sold before this existed) shares one count."""
+	return cint(plan.members_allowed) > 1 and (plan.visit_limit_per or "Each person") == "Each person"
+
+
+def person_visits(customer: str, memberships: list[str]) -> dict[str, int]:
+	"""membership -> visits `customer` made on it, in one query."""
+	if not memberships:
+		return {}
+	return dict(frappe.db.sql(
+		"""select membership, count(*) from `tabRecreation Visit`
+		   where customer = %s and membership in %s group by membership""",
+		(customer, tuple(memberships))))
 
 
 def _assert_may_bill_company(company: str) -> None:

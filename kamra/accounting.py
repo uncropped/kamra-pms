@@ -18,6 +18,8 @@ def export_invoices(property: str, from_date: str, to_date: str):
 	Visits and memberships paid at the recreation desk and restaurant bills
 	paid at the outlet have no invoice: each is a row of its own under its
 	receipt or bill number, and a restaurant refund a negative row under its."""
+	from kamra.ledger import calc_digits
+	digits = calc_digits(property)
 	from kamra.api import folio_invoice
 	from kamra.localization import default_currency, pack_for
 
@@ -39,9 +41,9 @@ def export_invoices(property: str, from_date: str, to_date: str):
 		inv = folio_invoice(fn)
 		f = inv["folio"]
 		bt = inv.get("bill_to")
-		taxable = round(sum(float(s["taxable"]) for s in inv["gst_summary"]), 2)
-		total_tax = round(sum(float(s["total_tax"]) for s in inv["gst_summary"]), 2)
-		lines = _lines_by_code(inv, components, ratios)
+		taxable = round(sum(float(s["taxable"]) for s in inv["gst_summary"]), digits)
+		total_tax = round(sum(float(s["total_tax"]) for s in inv["gst_summary"]), digits)
+		lines = _lines_by_code(inv, components, ratios, digits)
 		codes = [ln["service_code"] for ln in lines if ln["service_code"]]
 		gl_codes = list(dict.fromkeys(ln["gl_code"] for ln in lines if ln["gl_code"]))
 		row = {
@@ -58,11 +60,11 @@ def export_invoices(property: str, from_date: str, to_date: str):
 			"gl_code": "; ".join(gl_codes),
 			"taxable": taxable,
 			"total_tax": total_tax,
-			"grand_total": round(float(f.get("grand_total") or 0), 2),
+			"grand_total": round(float(f.get("grand_total") or 0), digits),
 			"lines": lines,
 		}
 		for c in components:
-			row[c] = round(total_tax * ratios[c], 2)
+			row[c] = round(total_tax * ratios[c], digits)
 		rows.append(row)
 
 	invoices = len(rows)
@@ -79,9 +81,9 @@ def export_invoices(property: str, from_date: str, to_date: str):
 		"invoices": invoices,
 		"receipts": len(spa),
 		"restaurant_receipts": len(restaurant),
-		"taxable": round(sum(r["taxable"] for r in rows), 2),
-		"total_tax": round(sum(r["total_tax"] for r in rows), 2),
-		"grand_total": round(sum(r["grand_total"] for r in rows), 2),
+		"taxable": round(sum(r["taxable"] for r in rows), digits),
+		"total_tax": round(sum(r["total_tax"] for r in rows), digits),
+		"grand_total": round(sum(r["grand_total"] for r in rows), digits),
 	}
 	return {
 		"rows": rows,
@@ -97,15 +99,17 @@ def _receipts(sales: list, property, prop, components, ratios) -> list[dict]:
 	"""Sales paid at a desk or a till, as accounting rows."""
 	from kamra.ledger import code_for_charge_type, gl_code_of
 	from kamra.localization import pack_for, service_code_for
+	from kamra.ledger import calc_digits
+	digits = calc_digits(property)
 	out = []
 	for s in sales:
 		service = service_code_for(pack_for(property), prop, s["charge_type"]) or ""
 		gl = gl_code_of(code_for_charge_type(s["charge_type"])) or ""
-		tax = {c: round(s["tax"] * ratios[c], 2) for c in components}
+		tax = {c: round(s["tax"] * ratios[c], digits) for c in components}
 		untaxed = s.get("untaxed") or 0.0  # a service charge without tax
-		net = round(s["net"] - untaxed, 2)
+		net = round(s["net"] - untaxed, digits)
 		lines = [{"service_code": service, "gl_code": gl, "rate": s["rate"], "taxable": net,
-		          "total_tax": s["tax"], **tax, "total": round(net + s["tax"], 2),
+		          "total_tax": s["tax"], **tax, "total": round(net + s["tax"], digits),
 		          "description": s["item"]}]
 		if untaxed:
 			lines.append({"service_code": service, "gl_code": gl, "rate": 0.0, "taxable": untaxed,
@@ -115,11 +119,12 @@ def _receipts(sales: list, property, prop, components, ratios) -> list[dict]:
 			"invoice_number": s["ref"], "date": s["date"], "party": s["who"] or "Guest",
 			"party_tax_id": "", "place_of_supply": "", "service_code": service, "gl_code": gl,
 			"taxable": s["net"], "total_tax": s["tax"],
-			"grand_total": round(s["net"] + s["tax"] + s["rounding"], 2), "lines": lines, **tax})
+			"grand_total": round(s["net"] + s["tax"] + s["rounding"], digits), "lines": lines, **tax})
 	return out
 
 
-def _lines_by_code(inv: dict, components: list, ratios: dict) -> list[dict]:
+def _lines_by_code(inv: dict, components: list, ratios: dict,
+                   digits: int = 2) -> list[dict]:
 	"""The invoice's charges grouped by the service code (SAC/HSN), GL code
 	and tax rate each line carries, as the country pack codes each line
 	(localization.service_code_for). A ledger import wants one item line per
@@ -141,11 +146,11 @@ def _lines_by_code(inv: dict, components: list, ratios: dict) -> list[dict]:
 			g["heads"].append(head)
 	out = []
 	for g in groups.values():
-		g["taxable"] = round(g["taxable"], 2)
-		g["total_tax"] = round(g["total_tax"], 2)
+		g["taxable"] = round(g["taxable"], digits)
+		g["total_tax"] = round(g["total_tax"], digits)
 		for c in components:
-			g[c] = round(g["total_tax"] * ratios[c], 2)
-		g["total"] = round(g["taxable"] + g["total_tax"], 2)
+			g[c] = round(g["total_tax"] * ratios[c], digits)
+		g["total"] = round(g["taxable"] + g["total_tax"], digits)
 		g["description"] = ", ".join(g.pop("heads"))
 		out.append(g)
 	return out

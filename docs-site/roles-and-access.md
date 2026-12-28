@@ -276,7 +276,7 @@ Generated from the code by `docs-site/gen_permissions.py`.
 | City Ledger Account | Settle account (`settle_account`) | Finance, Hotel Admin, Kamra Agent, System Manager | `ledger.city_ledger_settle`, `receivables.create_ar_invoice` |
 | City Ledger Account | View account (`view_account`) | Finance, Front Desk, Hotel Admin, Kamra Agent, System Manager | `ledger.city_ledger_account`, `receivables.ar_accounts`, `receivables.ar_invoice` |
 | City Ledger Entry | View financials (`view_financials`) | Finance, Hotel Admin, Kamra Agent, System Manager | `books.cash_forecast`, `books.profit_and_loss`, `books.balance_sheet` and 2 more |
-| City Ledger Entry | View ledgers (`view_ledgers`) | Finance, Front Desk, Hotel Admin, Kamra Agent, Night Auditor, System Manager | `ledger.ledger_balances`, `ledger.journal_by_transaction_code`, `ledger.city_ledger_aging` and 1 more |
+| City Ledger Entry | View ledgers (`view_ledgers`) | Finance, Front Desk, Hotel Admin, Kamra Agent, Night Auditor, System Manager | `ledger.ledger_balances`, `ledger.journal_by_transaction_code`, `ledger.city_ledger_aging` and 2 more |
 | Copilot Conversation | Ask agent (`ask_agent`) | Finance, Front Desk, Hotel Admin, Night Auditor, Revenue Manager, System Manager | `assistant.confirm_action`, `assistant.ask`, `assistant.ask_stream` |
 | Copilot Conversation | Ask help (`ask_help`) | Finance, Front Desk, Hotel Admin, Housekeeping, Housekeeping Supervisor, Night Auditor, Revenue Manager, System Manager | `assistant.help_ask` |
 | Copilot Conversation | Configure (`configure`) | Hotel Admin, System Manager | `assistant.test_connection` |
@@ -290,7 +290,7 @@ Generated from the code by `docs-site/gen_permissions.py`.
 | Exchange Rate | Use currency desk (`use_currency_desk`) | Finance, Front Desk, Hotel Admin, Kamra Agent, System Manager | `ledger.list_exchange_rates`, `ledger.currency_calculator`, `ledger.exchange_history` |
 | Folio | Approve (`approve`) | Finance, Hotel Admin, System Manager | `desk_extras.adjust_points` |
 | Folio | Audit voids (`audit_voids`) | Finance, Hotel Admin, System Manager | `payments.gateway_info`, `reports.void_allowance_report` |
-| Folio | Bill (`bill`) | Finance, Front Desk, Hotel Admin, Kamra Agent, System Manager | `api.record_advance`, `api.deposit_payment_link`, `api.security_deposit` and 45 more |
+| Folio | Bill (`bill`) | Finance, Front Desk, Hotel Admin, Kamra Agent, System Manager | `api.record_advance`, `api.deposit_payment_link`, `api.security_deposit` and 47 more |
 | Folio | Correct charges (`correct_charges`) | Finance, Hotel Admin, System Manager | `api.correct_charged_nights` |
 | Folio | Exempt tax (`exempt_tax`) | Finance, Hotel Admin, System Manager | `api.set_tax_exempt` |
 | Folio | Find invoices (`find_invoices`) | Finance, Front Desk, Hotel Admin, Kamra Agent, Revenue Manager, System Manager | `api.find_invoices` |
@@ -354,7 +354,7 @@ Generated from the code by `docs-site/gen_permissions.py`.
 | Property | App operations (`app_operations`) | Front Desk, Hotel Admin, System Manager | checked inside Kamra |
 | Property | App phones (`app_phones`) | Finance, Front Desk, Hotel Admin, Night Auditor, System Manager | checked inside Kamra |
 | Property | App revenue (`app_revenue`) | Hotel Admin, Revenue Manager, System Manager | checked inside Kamra |
-| Property | Configure (`configure`) | Hotel Admin, System Manager | `api.set_enabled_modules`, `connect.client.status`, `connect.client.link` and 34 more |
+| Property | Configure (`configure`) | Hotel Admin, System Manager | `api.set_enabled_modules`, `connect.client.status`, `connect.client.link` and 38 more |
 | Property | Edit settings (`edit_settings`) | F&B Manager, Finance, Hotel Admin, Housekeeping Supervisor, Revenue Manager, System Manager | `guest_levies.apply_levy_preset`, `guest_levies.save_levy_tariff`, `settings.save_settings` and 2 more |
 | Property | Go live (`go_live`) | Finance, Hotel Admin, System Manager | `golive.csv_template`, `golive.preview_companies`, `golive.run_companies` and 3 more |
 | Property | Upload images (`upload_images`) | Front Desk, Hotel Admin, Kamra Agent, System Manager | `api.upload_room_image` |
@@ -363,7 +363,7 @@ Generated from the code by `docs-site/gen_permissions.py`.
 | Property | Verify tax id (`verify_tax_id`) | Finance, Front Desk, Hotel Admin, System Manager | `api.verify_tax_id` |
 | Property | View briefing (`view_briefing`) | Finance, Front Desk, Hotel Admin, Kamra Agent, System Manager | `api.position_briefing`, `onboarding.setup_checklist` |
 | Property | View dashboard (`view_dashboard`) | Finance, Front Desk, Hotel Admin, Kamra Agent, Night Auditor, Revenue Manager, System Manager | `dashboards.property_dashboard` |
-| Property | View flash (`view_flash`) | Finance, Hotel Admin, Kamra Agent, Night Auditor, Revenue Manager, System Manager | `audit_report.night_audit_report`, `dashboards.owner_snapshot`, `reports.manager_flash` |
+| Property | View flash (`view_flash`) | Finance, Hotel Admin, Kamra Agent, Night Auditor, Revenue Manager, System Manager | `audit_report.night_audit_report`, `dashboards.owner_snapshot`, `forecast.occupancy_forecast` and 4 more |
 | Property | View locale (`view_locale`) | F&B Manager, Finance, Front Desk, Hotel Admin, Housekeeping, Housekeeping Supervisor, Kamra Agent, Kamra Service Account, Night Auditor, Revenue Manager, System Manager | `api.fixed_charge_tax`, `api.property_locale` |
 | Property | View modules (`view_modules`) | F&B Manager, Finance, Front Desk, Hotel Admin, Housekeeping, Housekeeping Supervisor, Kamra Agent, Night Auditor, Revenue Manager, System Manager | `api.enabled_modules`, `desk_extras.desk_features` |
 | Property | View performance (`view_performance`) | Finance, Hotel Admin, Kamra Agent, Revenue Manager, System Manager | `dashboards.portfolio_dashboard`, `dashboards.portfolio_performance`, `reports.budget_vs_actual` and 3 more |
@@ -374,7 +374,8 @@ Generated from the code by `docs-site/gen_permissions.py`.
 | Rate Plan | Set rates (`set_rates`) | Hotel Admin, Kamra Agent, Revenue Manager, System Manager | `api.set_room_rate`, `api.create_holiday_package`, `api.update_holiday_package` and 6 more |
 | Rate Plan | View rates (`view_rates`) | Front Desk, Hotel Admin, Kamra Agent, Revenue Manager, System Manager | `api.list_holiday_packages`, `rate_sheet.export_rate_sheet`, `rates.rate_calendar` and 1 more |
 | Reason Code | View codes (`view_codes`) | F&B Manager, Finance, Front Desk, Hotel Admin, Kamra Agent, System Manager | `ledger.list_reason_codes` |
-| Reservation | Check in out (`check_in_out`) | Front Desk, Hotel Admin, Kamra Agent, Night Auditor, System Manager | `api.checkin_context`, `api.check_in`, `api.check_out` and 7 more |
+| Recreation Membership | Give discount (`give_discount`) | Hotel Admin, System Manager | checked inside Kamra |
+| Reservation | Check in out (`check_in_out`) | Front Desk, Hotel Admin, Kamra Agent, Night Auditor, System Manager | `api.checkin_context`, `api.check_in`, `api.check_out` and 8 more |
 | Reservation | Follow instructions (`follow_instructions`) | Front Desk, Hotel Admin, Housekeeping, Housekeeping Supervisor, Kamra Agent, System Manager | `api.stay_instructions`, `api.set_stay_instruction_status` |
 | Reservation | Guided check in (`guided_check_in`) | Front Desk, Hotel Admin, Night Auditor, System Manager | `checkin.complete_checkin_step`, `checkin.skip_checkin_step`, `checkin.save_guest_details` and 6 more |
 | Reservation | Handle stays (`handle_stays`) | Front Desk, Hotel Admin, Kamra Agent, System Manager | `api.registration_card`, `api.waive_security_deposit`, `api.release_access_instructions` and 41 more |
@@ -595,6 +596,20 @@ Record access over Desk and REST (standard rights, permission level 0):
 | Experience | Front Desk | read, report |
 | Experience | Revenue Manager | read, write, create, report |
 | Experience | Kamra Agent | read, report |
+| Experience Booking | System Manager | read, write, create, delete, report |
+| Experience Booking | Hotel Admin | read, write, create, delete, report |
+| Experience Booking | Front Desk | read, write, create, report |
+| Experience Booking | F&B Manager | read, write, create, report |
+| Experience Booking | Revenue Manager | read, report |
+| Experience Booking | Finance | read, report |
+| Experience Booking | Kamra Agent | read, report |
+| Experience Session | System Manager | read, write, create, delete, report |
+| Experience Session | Hotel Admin | read, write, create, delete, report |
+| Experience Session | Revenue Manager | read, write, create, report |
+| Experience Session | Front Desk | read, report |
+| Experience Session | F&B Manager | read, report |
+| Experience Session | Finance | read, report |
+| Experience Session | Kamra Agent | read, report |
 | External POS Charge | System Manager | read, report |
 | External POS Charge | Hotel Admin | read, report |
 | External POS Charge | Finance | read, report |
@@ -686,6 +701,8 @@ Record access over Desk and REST (standard rights, permission level 0):
 | Ingredient Stock | Front Desk | read, report |
 | Ingredient Stock | Kamra Agent | read, report |
 | Ingredient Stock | F&B Manager | read, report |
+| Integration Request | System Manager | read, write, create, delete, report, export |
+| Integration Request | Hotel Admin | read, report, export |
 | Itinerary | System Manager | read, write, create, delete, report, export |
 | Itinerary | Hotel Admin | read, report |
 | Itinerary | Front Desk | read, report |
